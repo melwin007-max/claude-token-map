@@ -17,7 +17,7 @@ In Claude Code:
 /plugin install token-map@token-map-tools
 ```
 
-Restart Claude Code, then type `/token-map`. Nothing else to install: the first run downloads a small program for your computer (about 6 MB) from this repo's releases and checks it against its published checksum. If the download isn't possible and Node.js is installed, it uses Node instead; if neither works, Claude offers to install Node for you.
+Restart Claude Code, then type `/token-map` in Claude Code running in a terminal (or VS Code) on your computer. It watches Claude Code sessions, so it does not work from inside the Claude desktop app's chat, which runs commands in its own sandbox. Nothing else to install: the first run downloads a small program for your computer (about 6 MB) from this repo's releases and checks it against its published checksum. If the download isn't possible and Node.js is installed, it uses Node instead; if neither works, Claude offers to install Node for you.
 
 ## Use
 
