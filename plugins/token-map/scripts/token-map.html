@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Token Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm engineering report: the finding first, then where the tokens went and what to do.
+   IDEA: a metro map. Each kind of context is a coloured line running out of Claude at the centre.
+   PICTURE: the session cloud. Every event is a station on its line, sized by tokens and placed by turn.
+   COLOUR and TYPE: white with metro red/blue/amber/green plus magenta, cyan and grey; Figtree 800 and Figtree.
+   LAYOUT: finding and figures, then cloud beside ranked bars; timeline; baseline and skills; fixes; load your own. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6270,#9aa3b2);--rule:light-dark(#e4e7ec,#262c36);--card:light-dark(#f6f7f9,#151a22);
+--sys:light-dark(#111418,#d9dde4);--read:#e6261f;--tool:#ffb400;--reply:#0a5cff;--prompt:#00a05a;--sub:#d6007a;--skill:#0098c3;--mcp:#7a828f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.05;text-wrap:balance;margin:0}h2{font-size:24px;margin-bottom:6px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1340px;margin:0 auto}.band+.band{border-top:1px solid var(--rule)}
+.mute{color:var(--mute)}.small{font-size:13px}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;max-width:240px;opacity:0;transition:opacity .12s;z-index:2}
+button,.btn{font:600 15px Figtree,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-visible,textarea:focus-visible,label:focus-within{outline:3px solid var(--reply);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.head{display:grid;gap:18px}.head h1{font-size:clamp(30px,4.4vw,48px);max-width:22ch}
+.strip{display:flex;height:12px;border-radius:6px;overflow:hidden}.strip span{display:block;height:100%}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 24px}
+.kpi{border-top:2px solid var(--ink);padding-top:8px}.kpi b{display:block;font:800 clamp(26px,3vw,34px)/1.1 Figtree,sans-serif}
+.src{font-size:13px}.src i{font-style:normal;background:var(--card);padding:2px 8px;border-radius:99px}
+</style>
+<style>
+.live h1{font-size:clamp(30px,4.4vw,46px)}
+.conn{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--mute)}.conn i{width:9px;height:9px;border-radius:50%;background:var(--mcp)}
+.conn.on i{background:var(--prompt);animation:pulse 1.6s infinite}@keyframes pulse{50%{opacity:.35}}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:12px;margin-top:18px}
+.card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:6px;padding:14px 16px;border-radius:10px;background:var(--card);border:2px solid transparent;min-height:44px}
+.card:focus-visible{outline:3px solid var(--reply);outline-offset:2px}.card[aria-current=true]{border-color:var(--ink)}
+.card .t{font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .row{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--mute)}
+.card b.big{font:800 26px/1.1 Figtree,sans-serif}.meter{height:6px;border-radius:3px;background:var(--bg);overflow:hidden}.meter span{display:block;height:100%}
+.card svg{width:100%;height:34px;display:block}.st{font-size:12px;font-weight:600}.st.on{color:var(--prompt)}
+.banner{padding:14px 16px;border-radius:10px;background:var(--card);margin-top:16px}
+</style>
+<section class="band live" id="live">
+  <span class="conn" id="conn"><i></i><span id="connmsg">Connecting to the watcher…</span></span>
+  <h1 id="livetitle" style="margin-top:10px">Live sessions</h1>
+  <div class="kpis" id="livekpis" style="margin-top:16px"></div>
+  <div class="banner" id="banner" hidden></div>
+  <div class="cards" id="cards"></div>
+</section>
+
+<section class="band head" id="top">
+  <p class="src mute" id="srcline"><i>Sample session</i> made-up numbers until the token map connects</p>
+  <h1 id="finding">Working out where this session's tokens went…</h1>
+  <div class="strip" id="strip" aria-label="Share of context by kind"></div>
+  <div class="kpis" id="kpis"></div>
+</section>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:start}
+#cloud{min-height:min(560px,92vw)}
+.bars{display:grid;gap:10px}.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px}
+.bar .tr{height:14px;background:var(--card);border-radius:3px}.bar .fl{height:100%;border-radius:3px}.bar .num{text-align:right}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:0}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band main" id="cloud-sec">
+  <div><h2>Session cloud</h2><p class="mute small" style="margin:0 0 8px">Every event Claude read or wrote. Lines run out from Claude by kind; later turns sit further out, bigger dots cost more. Tap a dot.</p>
+    <div class="fig" id="cloud"><svg id="cloudsvg" role="img" aria-label="Session cloud"></svg><div class="tip" id="ctip"></div></div></div>
+  <div id="eats"><h2>What eats context</h2><p class="mute small" style="margin:0 0 14px">Tokens in the window now, largest first.</p><div class="bars" id="bars"></div><p class="small" id="eatnote" style="margin-top:14px"></p></div>
+</section>
+
+<style>#tl{min-height:300px}</style>
+<section class="band" id="timeline-sec">
+  <h2>Tokens over time</h2><p class="mute small" id="tlnote" style="margin:0 0 10px"></p>
+  <div class="fig" id="tl"><svg id="tlsvg" role="img" aria-label="Context size after each model call"></svg><div class="tip" id="ttip"></div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px"><span class="small mute">Context window</span><button id="w200" aria-pressed="true">200k</button><button id="w1m" aria-pressed="false">1M</button></div>
+</section>
+
+<style>
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:clamp(24px,4vw,56px)}
+.stack{display:flex;height:34px;border-radius:6px;overflow:hidden;margin:14px 0}
+.leg{display:grid;gap:6px}.leg div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:6px}
+.sk{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
+.sk div{padding:10px 12px;border-radius:8px;background:var(--card);border-left:4px solid var(--mute)}.sk div.on{border-left-color:var(--skill)}
+.sk b{display:block}.sk span{font-size:13px;color:var(--mute)}
+</style>
+<section class="band two" id="base-sec">
+  <div id="before"><h2>Before you type</h2><p class="mute small" style="margin:0">Loaded at startup, on every call.</p><div class="stack" id="bstack"></div><div class="leg" id="bleg"></div><p class="small" id="bnote"></p></div>
+  <div id="skills"><h2>Skills</h2><p class="mute small" style="margin:0" id="sknote"></p><div class="sk" id="sklist"></div></div>
+</section>
+
+<style>
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:16px;counter-reset:w}
+.way{padding:16px 18px;border-radius:10px;background:var(--card);display:grid;gap:6px;align-content:start}
+.way h3{margin:0;font-size:18px;line-height:1.2}.way .save{font-weight:800;font-size:22px;color:var(--prompt)}
+.way p{margin:0;font-size:15px}
+</style>
+<section class="band" id="save-sec">
+  <h2>Ways to save, ranked for this session</h2><p class="mute small" style="margin:0">Savings are estimates from this session's own numbers.</p>
+  <div class="ways" id="ways"></div>
+</section>
+
+<section class="band" id="how">
+  <p class="small mute" style="max-width:70ch;margin:0">Totals come from the usage Claude Code records for each model call; tokens processed counts input (including cache) plus output, subagents included. The split by kind is estimated at about 4 characters a token. For the exact split of the startup block, type <code>/context</code> inside Claude Code.</p>
+</section><style>code{background:var(--card);padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}</style>
+
+<script>
+{
+const C={sys:['System, tools & memory','Startup'],read:['File reads','Reads'],tool:['Tool output','Tools'],reply:['Claude replies','Replies'],prompt:['Your prompts','Prompts'],sub:['Subagent summaries','Subagents'],skill:['Skill bodies','Skills'],mcp:['MCP results','MCP']};
+const col=k=>getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim()||'#888';
+const fmt=n=>n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e4?(n/1e3).toFixed(n>=1e5?0:1)+'k':Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rnd=s=>{let x=Math.sin(s*9301+49297)*233280;return x-Math.floor(x)};
+let WIN=200000,S=null;
+
+function sample(){
+  const files=['src/auth.ts','src/middleware.ts','package.json','src/routes/orders.ts','tests/auth.test.ts','README.md','src/db/schema.sql'];
+  const cmds=['npm test','git diff','grep -rn "token" src','npm run build','git log -20'];
+  const ev=[],tl=[];const base={'System prompt':3000,'Built-in tools':12400,'MCP tools':4300,'CLAUDE.md + memory':1900,'Skill descriptions':450};
+  let ctx=Object.values(base).reduce((a,b)=>a+b,0),i=1;const push=e=>{ev.push(e);ctx+=e.tok};
+  for(let t=1;t<=14;t++){
+    push({cat:'prompt',label:'Prompt '+t,tok:40+Math.round(rnd(i++)*160),turn:t});
+    const nr=Math.floor(rnd(i++)*3.2);for(let k=0;k<nr;k++)push({cat:'read',label:files[Math.floor(rnd(i++)*files.length)],tok:800+Math.round(rnd(i++)*4400),turn:t});
+    const nt=Math.floor(rnd(i++)*2.6);for(let k=0;k<nt;k++)push({cat:'tool',label:cmds[Math.floor(rnd(i++)*cmds.length)],tok:300+Math.round(rnd(i++)*2600),turn:t});
+    if(t===3)push({cat:'skill',label:'pdf skill body',tok:2200,turn:t});
+    if(t===7)push({cat:'mcp',label:'github get_pull_request',tok:1600,turn:t});
+    if(t===5||t===11)push({cat:'sub',label:'Explore: find auth middleware',tok:420,turn:t,sub:9890});
+    push({cat:'reply',label:'Reply '+t,tok:150+Math.round(rnd(i++)*650),turn:t});
+    tl.push({ctx,sub:t===5||t===11});
+  }
+  return{sample:true,ev,tl,base,total:ctx,skills:[['pdf',1],['xlsx',0],['commit-push',0],['code-review',0],['frontend-design',0],['deploy',0],['webapp-testing',0],['changelog',0]],compacts:[]};
+}
+
+const txt=c=>typeof c==='string'?c:Array.isArray(c)?c.map(b=>b.text||(b.type==='image'?'x'.repeat(6000):'')).join('\n'):'';
+const est=s=>Math.ceil((s||'').length/4);
+const clip=(s,n=48)=>{s=String(s).replace(/\s+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'…':s};
+const catOf=n=>n==='Read'?'read':/^(Task|Agent)$/.test(n)?'sub':n==='Skill'?'skill':/^mcp__/.test(n)?'mcp':'tool';
+function labelOf(b){const p=b.input||{};switch(b.name){case'Read':return(p.file_path||'file').split('/').pop();case'Bash':return clip(p.command||'bash',40);case'Grep':return'grep '+clip(p.pattern||'',30);case'Task':case'Agent':return clip(p.description||'subagent');case'Skill':return p.skill||p.command||'skill';default:return b.name.replace(/^mcp__/,'').replace(/__/g,' ')}}
+
+function parse(text){
+  const names={},calls=new Map(),skills=new Set();let ev=[],turn=0,first=null,firstPrompt=0,compacts=[],subWin=0,n=0;
+  for(const ln of text.split('\n')){
+    if(!ln.trim())continue;let o;try{o=JSON.parse(ln)}catch(e){continue}n++;
+    if(o.type==='system'&&o.subtype==='compact_boundary'){ev=[];compacts.push(calls.size);continue}
+    const m=o.message;if(!m)continue;const c=m.content,u=m.usage;
+    if(o.isSidechain){if(u)subWin=Math.max(subWin,(u.input_tokens||0)+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0));continue}
+    if(o.type==='user'){
+      if(o.isCompactSummary){ev.push({cat:'reply',label:'Compact summary',tok:est(txt(c)),turn});continue}
+      const prompt=s=>{if(o.isMeta||!s.trim())return;turn++;const t=est(s);if(!firstPrompt)firstPrompt=t;ev.push({cat:'prompt',label:clip(s.replace(/<[^>]+>/g,' ')),tok:t,turn})};
+      if(typeof c==='string')prompt(c);
+      else if(Array.isArray(c))for(const b of c){
+        if(b.type==='tool_result'){const t=names[b.tool_use_id]||{name:'tool',label:'tool'};const e={cat:catOf(t.name),label:t.label,tok:est(txt(b.content)),turn};if(e.cat==='sub')e.sub=1;ev.push(e)}
+        else if(b.type==='text')prompt(b.text||'');
+      }
+    }else if(o.type==='assistant'){
+      if(Array.isArray(c))for(const b of c){
+        if(b.type==='text')ev.push({cat:'reply',label:clip(b.text||''),tok:est(b.text),turn});
+        else if(b.type==='tool_use'){names[b.id]={name:b.name,label:labelOf(b)};ev.push({cat:'reply',label:'calls '+b.name,tok:est(JSON.stringify(b.input||{})),turn});if(b.name==='Skill')skills.add(labelOf(b))}
+      }
+      if(u){const ctx=(u.input_tokens||0)+(u.cache_creation_input_tokens||0)+(u.cache_read_input_tokens||0);if(first===null)first=ctx;
+        const id=m.id||('x'+calls.size),prev=calls.get(id);calls.set(id,{ctx,out:u.output_tokens||0,sub:prev?prev.sub:false});
+        if(Array.isArray(c)&&c.some(b=>b.type==='tool_use'&&/^(Task|Agent)$/.test(b.name)))calls.get(id).sub=true}
+    }
+  }
+  if(!n)throw new Error('No JSON lines found');
+  const tl=[...calls.values()].map(v=>({ctx:v.ctx+v.out,sub:v.sub}));
+  const baseTok=first===null?0:Math.max(0,first-firstPrompt);
+  const evSum=ev.reduce((a,e)=>a+e.tok,0);
+  const total=tl.length?tl[tl.length-1].ctx:baseTok+evSum;
+  if(!tl.length&&!ev.length)throw new Error('No messages found in this file');
+  return{sample:false,ev,tl,base:{'Startup block (measured)':baseTok},total,skills:[...skills].map(s=>[s,1]),compacts,subWin,lines:n};
+}
+
+function shares(S){
+  const by={sys:Object.values(S.base).reduce((a,b)=>a+b,0)};for(const e of S.ev)by[e.cat]=(by[e.cat]||0)+e.tok;
+  return Object.entries(by).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+}
+
+function head(S,sh){
+  const tot=sh.reduce((a,[,v])=>a+v,0),[k,v]=sh[0],pct=Math.round(v/tot*100);
+  document.getElementById('finding').textContent=(k==='sys'?'The startup block':C[k][0])+(k==='sys'?' takes ':' take ')+pct+'% of this session’s context';
+  document.getElementById('srcline').innerHTML=S.sample?'<i>Sample session</i> made-up numbers until the token map connects':'<i>'+esc(S.name||'Your session')+'</i> '+S.lines+' lines'+(S.compacts.length?' · compacted '+S.compacts.length+'×, showing what is in context since the last compaction':'');
+  document.getElementById('strip').innerHTML=sh.map(([k,v])=>`<span title="${C[k][0]}" style="width:${v/tot*100}%;background:var(--${k})"></span>`).join('');
+  const b=Object.values(S.base).reduce((a,c)=>a+c,0);
+  const k4=[[fmt(S.total),'tokens in context now'],[Math.round(S.total/WIN*100)+'%','of the '+fmt(WIN)+' window'],[fmt(b),'before your first word'],[S.tl.length,'model calls']];
+  document.getElementById('kpis').innerHTML=k4.map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
+}
+
+function bars(S,sh){
+  const max=sh[0][1],tot=sh.reduce((a,[,v])=>a+v,0);
+  document.getElementById('bars').innerHTML=sh.map(([k,v])=>`<div class="bar"><span><i class="dot" style="background:var(--${k})"></i>${C[k][0]}</span><span class="tr"><span class="fl" style="display:block;width:${v/max*100}%;background:var(--${k})"></span></span><span class="num">${fmt(v)}</span></div>`).join('');
+  const r=sh.find(([k])=>k==='read'),sub=S.ev.filter(e=>e.sub);
+  let note=r?`File reads are ${Math.round(r[1]/tot*100)}% of the window. `:'';
+  if(sub.length){const w=S.sample?sub.reduce((a,e)=>a+(e.sub>1?e.sub:0),0):S.subWin;note+=`${sub.length} subagent run${sub.length>1?'s':''} came back as ${fmt(sub.reduce((a,e)=>a+e.tok,0))} tokens`+(w?` after reading ${fmt(w)} in their own window.`:'.')}
+  document.getElementById('eatnote').textContent=note;
+}
+
+const cloud=document.getElementById('cloudsvg'),ctip=document.getElementById('ctip');
+function drawCloud(){
+  if(!S)return;const W=cloud.clientWidth,H=cloud.clientHeight;if(!W)return;
+  const cx=W/2,cy=H/2,narrow=W<520,cats=[...new Set(S.ev.map(e=>e.cat))].sort((a,b)=>Object.keys(C).indexOf(a)-Object.keys(C).indexOf(b));
+  const b=Object.values(S.base).reduce((a,c)=>a+c,0),cr=Math.max(20,Math.min(44,Math.sqrt(b)*.22));
+  const R1=Math.max(40,Math.min(W/2-(narrow?66:120),H/2-30)),R0=cr+18,mt=Math.max(1,...S.ev.map(e=>e.turn)),mx=Math.max(1,...S.ev.map(e=>e.tok)),k=(narrow?11:16)/Math.sqrt(mx);
+  const span=Math.PI*2/Math.max(1,cats.length),gap=Math.min(.3,span*.2);let lines='',dots='',labs='';
+  S.ev.forEach((e,i)=>{const ci=cats.indexOf(e.cat),a=-Math.PI/2+ci*span+gap/2+rnd(i+1)*(span-gap),r=R0+(e.turn/mt)*(R1-R0)*(.82+rnd(i+7)*.18);
+    const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r,s=Math.max(2.5,Math.sqrt(e.tok)*k);
+    lines+=`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${e.cat})" stroke-opacity=".16"/>`;
+    dots+=`<circle data-i="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${s.toFixed(1)}" fill="var(--${e.cat})" fill-opacity=".85" stroke="var(--bg)" stroke-width="1"/>`});
+  cats.forEach((c,ci)=>{const a=-Math.PI/2+ci*span+span/2,x=cx+Math.cos(a)*(R1+14),y=cy+Math.sin(a)*(R1+14),an=Math.abs(Math.cos(a))<.25?'middle':Math.cos(a)>0?'start':'end';
+    labs+=`<text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="${an}" font-size="13" font-weight="600" fill="var(--ink)">${C[c][narrow?1:0]}</text>`});
+  cloud.innerHTML=lines+dots+`<circle cx="${cx}" cy="${cy}" r="${cr}" fill="var(--sys)"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="14" font-weight="800" fill="var(--bg)">Claude</text>`+labs;
+}
+function tipAt(el,fig,html,x,y){el.innerHTML=html;el.style.opacity=1;const fw=fig.clientWidth,w=el.offsetWidth;el.style.left=Math.max(0,Math.min(fw-w,x+12))+'px';el.style.top=Math.max(0,y-40)+'px'}
+const onCloud=ev=>{const t=ev.target.closest('circle[data-i]');if(!t){ctip.style.opacity=0;return}const e=S.ev[+t.dataset.i],r=cloud.getBoundingClientRect();
+  tipAt(ctip,cloud.parentNode,`<b>${esc(e.label)}</b><br>${C[e.cat][0]} · ${fmt(e.tok)} tokens · turn ${e.turn}`,ev.clientX-r.left,ev.clientY-r.top)};
+cloud.addEventListener('pointermove',onCloud);cloud.addEventListener('click',onCloud);cloud.addEventListener('pointerleave',()=>ctip.style.opacity=0);
+
+const tl=document.getElementById('tlsvg'),ttip=document.getElementById('ttip');let tlPts=[];
+function drawTl(){
+  if(!S)return;const W=tl.clientWidth,H=tl.clientHeight;if(!W)return;const d=S.tl;if(!d.length){tl.innerHTML=`<text x="12" y="30" fill="var(--mute)">No usage records in this file.</text>`;return}
+  const narrow=W<520,L=narrow?40:56,R=12,T=14,B=30,mx=Math.max(...d.map(p=>p.ctx)),showWin=mx>WIN*.4,ym=showWin?Math.max(WIN,mx)*1.05:mx*1.15;
+  const x=i=>L+(d.length<2?0:i/(d.length-1))*(W-L-R),y=v=>T+(1-v/ym)*(H-T-B);
+  let g='';for(let k=0;k<=4;k++){const v=ym*k/4;if(narrow&&k%2)continue;g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${fmt(v)}</text>`}
+  tlPts=d.map((p,i)=>[x(i),y(p.ctx)]);const path=tlPts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join('');
+  const area=path+`L${x(d.length-1)},${y(0)}L${x(0)},${y(0)}Z`;
+  let marks=(S.compacts||[]).map(ci=>`<line x1="${x(ci)}" x2="${x(ci)}" y1="${T}" y2="${y(0)}" stroke="var(--ink)" stroke-dasharray="4 4"/><text x="${x(ci)+4}" y="${T+12}" font-size="12" fill="var(--ink)">compacted</text>`).join('');
+  marks+=d.map((p,i)=>p.sub?`<circle cx="${x(i)}" cy="${y(p.ctx)}" r="5" fill="var(--sub)" stroke="var(--bg)" stroke-width="1.5"/>`:'').join('');
+  const win=showWin?`<line x1="${L}" x2="${W-R}" y1="${y(WIN)}" y2="${y(WIN)}" stroke="var(--read)" stroke-width="2"/><text x="${W-R}" y="${y(WIN)-6}" text-anchor="end" font-size="12" fill="var(--read)">${fmt(WIN)} window limit</text>`:'';
+  tl.innerHTML=g+`<path d="${area}" fill="var(--reply)" fill-opacity=".14"/><path d="${path}" fill="none" stroke="var(--reply)" stroke-width="2.5"/>`+win+marks+`<text x="${W-R}" y="${H-8}" text-anchor="end" font-size="12" fill="var(--mute)">model calls →</text><line id="cur" y1="${T}" y2="${y(0)}" stroke="var(--ink)" opacity="0"/>`;
+  document.getElementById('tlnote').textContent=`Context size after each model call. ${showWin?'':'The '+fmt(WIN)+' limit is off the top of this chart; peak was '+Math.round(mx/WIN*100)+'% of it. '}${d.some(p=>p.sub)?'Magenta dots mark calls that started a subagent.':''}`;
+}
+tl.addEventListener('pointermove',ev=>{if(!tlPts.length)return;const r=tl.getBoundingClientRect(),px=ev.clientX-r.left;let bi=0;tlPts.forEach((p,i)=>{if(Math.abs(p[0]-px)<Math.abs(tlPts[bi][0]-px))bi=i});
+  const c=tl.querySelector('#cur');c.setAttribute('x1',tlPts[bi][0]);c.setAttribute('x2',tlPts[bi][0]);c.setAttribute('opacity',.4);
+  tipAt(ttip,tl.parentNode,`Call ${bi+1}: <b>${fmt(S.tl[bi].ctx)}</b> tokens`,tlPts[bi][0],tlPts[bi][1])});
+tl.addEventListener('pointerleave',()=>{ttip.style.opacity=0;const c=tl.querySelector('#cur');if(c)c.setAttribute('opacity',0)});
+
+function baseline(S){
+  const e=Object.entries(S.base),t=e.reduce((a,[,v])=>a+v,0),pal=['#111418','#4b525e','#7a828f','#a9afb9','#cfd3da'];
+  document.getElementById('bstack').innerHTML=e.map(([k,v],i)=>`<span title="${esc(k)}" style="width:${v/t*100}%;background:${pal[i%5]}"></span>`).join('');
+  document.getElementById('bleg').innerHTML=e.map(([k,v],i)=>`<div><span><i class="dot" style="background:${pal[i%5]}"></i>${esc(k)}</span><span class="num">${fmt(v)}</span></div>`).join('');
+  document.getElementById('bnote').textContent=`${fmt(t)} tokens (${(t/WIN*100).toFixed(1)}% of the window) are spent before you type.`+(S.sample?' The parts you control are MCP tools and CLAUDE.md.':' Run /context in Claude Code to see how it splits.');
+  const sk=S.skills;document.getElementById('sknote').textContent=S.sample?`${sk.length} installed. At startup Claude sees only names and descriptions (${fmt(S.base['Skill descriptions'])} tokens); a body loads when it is used.`:sk.length?'Skills loaded in this session. Each body joined the context when used.':'No skill was loaded in this session.';
+  document.getElementById('sklist').innerHTML=sk.map(([n,on])=>`<div class="${on?'on':''}"><b>${esc(n)}</b><span>${on?'body loaded':'description only'}</span></div>`).join('');
+}
+
+function ways(S,sh){
+  const g=k=>(sh.find(([c])=>c===k)||[0,0])[1],out=[],reads=S.ev.filter(e=>e.cat==='read');
+  const seen={};let dup=0;reads.forEach(e=>{if(seen[e.label])dup+=e.tok;seen[e.label]=1});
+  if(g('read')>3000){const top=reads.slice().sort((a,b)=>b.tok-a.tok)[0];out.push(['Send big reads to a subagent',`Say “use a subagent to research this”. It reads in its own window and returns only a summary. Largest read here: ${top.label} (${fmt(top.tok)}).`,Math.round(g('read')*.6)])}
+  if(dup>500)out.push(['Stop re-reading the same files',`Some files were read more than once. Point Claude at a line range, or keep the answer from the first read.`,dup]);
+  const big=S.ev.filter(e=>e.cat==='tool'&&e.tok>1500);if(big.length)out.push(['Trim long command output',`${big.length} command output${big.length>1?'s':''} ran past 1.5k tokens. Ask for quiet flags, or pipe through tail or grep.`,big.reduce((a,e)=>a+e.tok-500,0)]);
+  const mcp=(S.base['MCP tools']||0)+g('mcp');if(mcp>1500)out.push(['Turn off MCP servers you don’t need',`MCP tool definitions load on every call, used or not.`,S.base['MCP tools']||g('mcp')]);
+  if((S.base['CLAUDE.md + memory']||0)>1200)out.push(['Keep CLAUDE.md short','It is read on every call. Keep only the rules Claude needs every time.',S.base['CLAUDE.md + memory']-800]);
+  if(S.total>WIN*.35)out.push(['Compact or clear between tasks','Use /compact at a natural break, or /clear when you switch to unrelated work.',Math.max(0,S.total-Object.values(S.base).reduce((a,b)=>a+b,0)-2500)]);
+  if(g('reply')/S.total>.2)out.push(['Ask for shorter replies','Ask for diffs or the changed lines rather than whole files.',Math.round(g('reply')*.4)]);
+  out.sort((a,b)=>b[2]-a[2]);
+  document.getElementById('ways').innerHTML=out.length?out.map(([t,p,s])=>`<div class="way"><span class="save num">−${fmt(s)}</span><h3>${esc(t)}</h3><p>${esc(p)}</p></div>`).join(''):'<p>Nothing big to fix: this session is lean.</p>';
+}
+
+function render(){if(!S)return;const sh=shares(S);head(S,sh);bars(S,sh);baseline(S);ways(S,sh);drawCloud();drawTl()}
+const roC=new ResizeObserver(drawCloud);roC.observe(cloud);const roT=new ResizeObserver(drawTl);roT.observe(tl);
+const setWin=w=>{WIN=w;document.getElementById('w200').setAttribute('aria-pressed',w===2e5);document.getElementById('w1m').setAttribute('aria-pressed',w===1e6);render()};
+document.getElementById('w200').onclick=()=>setWin(2e5);document.getElementById('w1m').onclick=()=>setWin(1e6);
+let L=null,sel=null,pinned=false,buf='',next=0,busy=false,pend=false,lastR=0,rt=null;
+const ago=ms=>{const s=Math.round((Date.now()-ms)/1000);return s<90?'live':s<3600?'idle '+Math.round(s/60)+'m':'idle '+Math.round(s/3600)+'h'};
+const short=p=>{const a=String(p||'').split(/[\\/-]/).filter(Boolean);return a.slice(-2).join('/')||p};
+function spark(a){if(!a||a.length<2)return'';const m=Math.max(...a,1),w=100,h=34;return`<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${a.map((v,i)=>(i?'L':'M')+(i/(a.length-1)*w).toFixed(1)+','+(h-2-v/m*(h-4)).toFixed(1)).join('')}" fill="none" stroke="var(--reply)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`}
+function renderList(){
+  if(!L)return;const ss=L.sessions,live=ss.filter(x=>Date.now()-x.last<90e3).length;
+  document.getElementById('livetitle').textContent=ss.length?`${live} session${live===1?'':'s'} live right now`:'No Claude Code sessions in the last '+L.hours+' hours';
+  const ctxAll=ss.filter(x=>Date.now()-x.last<90e3).reduce((a,x)=>a+x.ctx,0);
+  document.getElementById('livekpis').innerHTML=[[fmt(L.today.proc),'processed today, all sessions'],[fmt(L.today.out),'output tokens today'],[fmt(ctxAll),'in context across live sessions'],[ss.length,'sessions in the last '+L.hours+'h']].map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
+  document.getElementById('cards').innerHTML=ss.map(x=>{const p=Math.min(100,x.ctx/WIN*100),c=p>80?'var(--read)':p>50?'var(--tool)':'var(--prompt)',st=ago(x.last);
+    return`<button class="card" data-id="${esc(x.id)}" aria-current="${x.id===sel}"><span class="row"><span>${esc(short(x.cwd||x.project))}${x.branch?' · '+esc(x.branch):''}</span><span class="st ${st==='live'?'on':''}">${st}</span></span>
+    <span class="t">${esc(x.title||'Untitled session')}</span><span class="row"><b class="big num" style="color:var(--ink)">${fmt(x.ctx)}</b><span>${Math.round(p)}% of ${fmt(WIN)}</span></span>
+    <span class="meter"><span style="width:${p}%;background:${c}"></span></span>${spark(x.spark)}
+    <span class="row"><span>${x.calls} calls${x.subagents?' · '+x.subagents+' subagent'+(x.subagents>1?'s':''):''}${x.compacts?' · compacted '+x.compacts+'×':''}</span><span class="num">${fmt(x.today.proc)} today</span></span></button>`}).join('');
+}
+document.getElementById('cards').addEventListener('click',e=>{const b=e.target.closest('.card');if(!b)return;pinned=true;pick(b.dataset.id);document.getElementById('top').scrollIntoView({behavior:'smooth'})});
+function pick(id){if(id===sel)return;sel=id;buf='';next=0;try{history.replaceState(null,'','#'+id)}catch(e){}renderList();pull()}
+async function pull(){
+  if(!sel)return;if(busy){pend=true;return}busy=true;
+  try{const r=await fetch('/api/session/'+encodeURIComponent(sel)+'?from='+next);if(r.ok){if(r.headers.get('X-Reset')){buf='';next=0;busy=false;return pull()}
+    const t=await r.text();next=+r.headers.get('X-Next')||next;if(t||!S||S.sample){buf+=t;const x=L&&L.sessions.find(s=>s.id===sel);
+    try{S=parse(buf);S.name=x?(x.title||short(x.cwd)):'Session';draw()}catch(e){}}}}catch(e){}
+  busy=false;if(pend){pend=false;pull()}
+}
+function draw(){const now=Date.now();clearTimeout(rt);if(now-lastR<800){rt=setTimeout(draw,800);return}lastR=now;render()}
+async function list(){try{const r=await fetch('/api/sessions');L=await r.json();online(true);
+  if(!pinned||!L.sessions.some(s=>s.id===sel)){const h=location.hash.slice(1),hs=L.sessions.find(s=>s.id===h);if(hs&&!sel){pinned=true;pick(h)}else if(L.sessions[0]&&(!pinned||!L.sessions.some(s=>s.id===sel)))pick(L.sessions[0].id)}
+  renderList()}catch(e){online(false)}}
+function online(on){const c=document.getElementById('conn'),b=document.getElementById('banner');c.classList.toggle('on',on);
+  document.getElementById('connmsg').textContent=on?'Live · watching '+(L?L.base:''):'Not connected';
+  b.hidden=on;if(!on){b.innerHTML='The token map isn’t running. In Claude Code, type <code>/token-map</code> to start it, then reload this page. The map below shows sample numbers until then.';if(!S){S=sample();render()}}}
+let es=null;function connect(){if(location.protocol==='file:'){online(false);return}
+  es=new EventSource('/events');es.onopen=()=>list();es.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(x){return}list();if(d.changed&&d.changed.includes(sel))pull()};es.onerror=()=>online(false)}
+const _setWin=setWin;
+document.getElementById('w200').onclick=()=>{_setWin(2e5);renderList()};document.getElementById('w1m').onclick=()=>{_setWin(1e6);renderList()};
+setInterval(()=>{renderList()},30000);
+connect();
+}
+</script>
+</body></html>
