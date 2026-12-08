@@ -2,7 +2,7 @@
 # Finds (or downloads once) the token-map program for this computer, then runs it.
 # Falls back to Node.js if the program can't be downloaded and Node is installed.
 #   sh launch.sh [open|start|stop|status] [--hook]
-VERSION="0.2.0"
+VERSION="0.2.1"
 REPO="wizard-art007/claude-token-map"   # your GitHub repo: release files are downloaded from here
 
 ROOT=$(cd "$(dirname "$0")" && pwd)

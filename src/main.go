@@ -604,11 +604,20 @@ func start() bool {
 	}
 	os.MkdirAll(dir, 0o755)
 	log, _ := os.OpenFile(filepath.Join(dir, "watcher.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	c := exec.Command(self, "serve")
-	c.Stdout, c.Stderr, c.Env = log, log, os.Environ()
-	detach(c)
-	if c.Start() != nil {
-		return false
+	launch := func(breakaway bool) *exec.Cmd {
+		c := exec.Command(self, "serve")
+		c.Stdout, c.Stderr, c.Env = log, log, os.Environ()
+		detach(c, breakaway)
+		if c.Start() != nil {
+			return nil
+		}
+		return c
+	}
+	c := launch(true)
+	if c == nil {
+		if c = launch(false); c == nil {
+			return false
+		}
 	}
 	c.Process.Release()
 	for i := 0; i < 20; i++ {
