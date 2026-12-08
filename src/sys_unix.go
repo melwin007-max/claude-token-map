@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func detach(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+func detach(c *exec.Cmd, _ bool) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 func openCmd(url string, darwin bool) *exec.Cmd {
 	if darwin {

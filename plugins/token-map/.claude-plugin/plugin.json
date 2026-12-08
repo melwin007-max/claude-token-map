@@ -1,6 +1,6 @@
 {
   "name": "token-map",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Live map of where your Claude Code tokens go: every active session, context size, what fills it, and ways to save. Runs locally in your browser.",
   "author": {
     "name": "wizard-art007"
