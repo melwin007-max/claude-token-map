@@ -1,0 +1,43 @@
+name: Release
+# When the version in launch.sh / plugin.json changes on main, build the
+# token-map program for every system and publish it as release v<version>,
+# which the plugin downloads from. Can also be run by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/**", "src/**", "build.sh", ".github/workflows/release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read and check version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SH=$(sed -n 's/^VERSION="\(.*\)"/\1/p' plugins/token-map/scripts/launch.sh)
+          JS=$(python3 -c "import json;print(json.load(open('plugins/token-map/.claude-plugin/plugin.json'))['version'])")
+          REPO=$(sed -n 's/^REPO="\([^"]*\)".*/\1/p' plugins/token-map/scripts/launch.sh)
+          [ "$SH" = "$JS" ] || { echo "::error::launch.sh VERSION ($SH) and plugin.json version ($JS) differ"; exit 1; }
+          [ "$REPO" = "$GITHUB_REPOSITORY" ] || { echo "::error::launch.sh REPO is $REPO but this repo is $GITHUB_REPOSITORY"; exit 1; }
+          echo "version=$SH" >> "$GITHUB_OUTPUT"
+          if gh release view "v$SH" >/dev/null 2>&1; then echo "exists=1" >> "$GITHUB_OUTPUT"; echo "Release v$SH already exists; nothing to do."; fi
+      - uses: actions/setup-go@v5
+        if: steps.v.outputs.exists != '1'
+        with:
+          go-version: "1.22"
+      - name: Build
+        if: steps.v.outputs.exists != '1'
+        run: sh ./build.sh "${{ steps.v.outputs.version }}"
+      - name: Publish release
+        if: steps.v.outputs.exists != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.v.outputs.version }}" dist/* --target "$GITHUB_SHA" \
+            --title "Token map v${{ steps.v.outputs.version }}" \
+            --notes "Program files for the token-map Claude Code plugin. Installed automatically by the plugin; no need to download by hand."
