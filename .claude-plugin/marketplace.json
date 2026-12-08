@@ -1,0 +1,14 @@
+{
+  "name": "token-map-tools",
+  "description": "Tools for seeing where your Claude Code tokens go.",
+  "owner": {
+    "name": "wizard-art007"
+  },
+  "plugins": [
+    {
+      "name": "token-map",
+      "source": "./plugins/token-map",
+      "description": "Live, local dashboard of Claude Code token usage across all your sessions."
+    }
+  ]
+}

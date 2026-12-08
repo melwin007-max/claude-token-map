@@ -1,0 +1,12 @@
+{
+  "description": "Start the token map watcher in the background when a session starts",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/launch.sh\" start --hook", "timeout": 15 }
+        ]
+      }
+    ]
+  }
+}
