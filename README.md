@@ -43,7 +43,7 @@ On first use, the plugin downloads a small program for your system (about 6 MB) 
 
 | Command | What it does |
 |---|---|
-| `/token-map` | Opens the dashboard at http://localhost:4321 |
+| `/token-map` | Opens the dashboard at http://127.0.0.1:4321 (http://localhost:4321 works too) |
 | `/token-map status` | Tells you whether it's running |
 | `/token-map stop` | Stops it (it starts again with your next session) |
 | `/token-map hub on` / `hub off` / `hub` | Collect usage from other computers on this one (see [Other computers and cloud sessions](#other-computers-and-cloud-sessions)) |
@@ -144,7 +144,7 @@ Then delete the `~/.claude/token-map` folder to remove the downloaded program an
 2. Push to `main`.
 3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.3.0` → files appear in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.3.1` → files appear in `dist/`.
 
 ### Repository layout
 
