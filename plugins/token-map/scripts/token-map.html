@@ -93,6 +93,22 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 <style>
 .main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:start}
 #cloud{min-height:min(560px,92vw)}
+/* the cloud is alive: dots drift, new events fly out from Claude, Claude breathes (faster, with a ring, while the session works) */
+#cloudsvg .fl{animation:drift var(--d,7s) ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translate(0,0)}33%{transform:translate(var(--fx),var(--fy))}66%{transform:translate(calc(var(--fy)*-1),var(--fx))}}
+#cloudsvg .dot{transform-box:fill-box;transform-origin:center;transition:transform .15s}
+#cloudsvg .dot:hover{transform:scale(1.6)}
+#cloudsvg .nw{animation:fly .9s cubic-bezier(.2,.8,.2,1) both}
+@keyframes fly{from{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}50%{opacity:1}to{transform:none}}
+#cloudsvg line.nw{stroke-dasharray:var(--len);animation:draw .9s ease-out both}
+@keyframes draw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
+#cloudsvg .core{transform-box:fill-box;transform-origin:center;animation:breathe 4.5s ease-in-out infinite}
+#cloudsvg .live .core{animation-duration:1.8s}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+#cloudsvg .ripple{transform-box:fill-box;transform-origin:center;animation:ripple 2.4s ease-out infinite;opacity:0}
+@keyframes ripple{from{transform:scale(1);opacity:.35}to{transform:scale(1.9);opacity:0}}
+#cloudsvg .ring{transform-box:fill-box;transform-origin:center;animation:spin 6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 .bars{display:grid;gap:10px}.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px}
 .bar .tr{height:14px;background:var(--card);border-radius:3px}.bar .fl{height:100%;border-radius:3px}.bar .num{text-align:right}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:0}
@@ -235,20 +251,56 @@ function bars(S,sh){
 }
 
 const cloud=document.getElementById('cloudsvg'),ctip=document.getElementById('ctip');
+// --- living cloud ---
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
+let cloudKey='',cloudSeen=0,cloudPos=[],cloudC=null,cloudVis=false;
+// play the opening animation when the cloud comes into view, not while it is still off screen
+new IntersectionObserver(es=>{const v=es[es.length-1].isIntersecting;if(v&&!cloudVis){cloudVis=true;if(cloudSeen===0)drawCloud()}else if(!v)cloudVis=false},{threshold:.35}).observe(cloud);
+function isLive(){if(!S||S.sample)return true;if(selA){const g=AG.find(a=>a.id===selA);return !!g&&g.state==='running'}
+  const x=L&&L.sessions.find(s=>s.id===sel);return !!x&&Date.now()-x.last<90e3}
 function drawCloud(){
   if(!S)return;const W=cloud.clientWidth,H=cloud.clientHeight;if(!W)return;
   const cx=W/2,cy=H/2,narrow=W<520,cats=[...new Set(S.ev.map(e=>e.cat))].sort((a,b)=>Object.keys(C).indexOf(a)-Object.keys(C).indexOf(b));
   const b=Object.values(S.base).reduce((a,c)=>a+c,0),cr=Math.max(20,Math.min(44,Math.sqrt(b)*.22));
   const R1=Math.max(40,Math.min(W/2-(narrow?66:120),H/2-30)),R0=cr+18,mt=Math.max(1,...S.ev.map(e=>e.turn)),mx=Math.max(1,...S.ev.map(e=>e.tok)),k=(narrow?11:16)/Math.sqrt(mx);
   const span=Math.PI*2/Math.max(1,cats.length),gap=Math.min(.3,span*.2);let lines='',dots='',labs='';
+  // which events are new since the last drawing of this same session (first view: all of them, as an intro)
+  const key=S.sample?'sample':sel+'/'+selA;if(key!==cloudKey||S.ev.length<cloudSeen){cloudKey=key;cloudSeen=0}
+  const intro=cloudSeen===0,n=S.ev.length,t=performance.now()/1000,first=Math.max(0,n-400),wait=intro&&!cloudVis,still=calm.matches||wait;
+  cloudPos=[];cloudC=[cx,cy,cr];
   S.ev.forEach((e,i)=>{const ci=cats.indexOf(e.cat),a=-Math.PI/2+ci*span+gap/2+rnd(i+1)*(span-gap),r=R0+(e.turn/mt)*(R1-R0)*(.82+rnd(i+7)*.18);
-    const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r,s=Math.max(2.5,Math.sqrt(e.tok)*k);
-    lines+=`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${e.cat})" stroke-opacity=".16"/>`;
-    dots+=`<circle data-i="${i}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${s.toFixed(1)}" fill="var(--${e.cat})" fill-opacity=".85" stroke="var(--bg)" stroke-width="1"/>`});
+    const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r,s=Math.max(2.5,Math.sqrt(e.tok)*k);cloudPos.push([x,y,e.cat]);
+    const nw=!still&&i>=cloudSeen,dl=intro?Math.min(1400,(i-first<0?0:i-first)*6):0;
+    lines+=`<line class="${nw?'nw':''}" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${e.cat})" stroke-opacity=".16"${nw?` style="--len:${Math.hypot(x-cx,y-cy).toFixed(0)};animation-delay:${dl}ms"`:''}/>`;
+    const c=`<circle data-i="${i}" class="dot${nw?' nw':''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${s.toFixed(1)}" fill="var(--${e.cat})" fill-opacity=".85" stroke="var(--bg)" stroke-width="1"${nw?` style="--dx:${(cx-x).toFixed(0)}px;--dy:${(cy-y).toFixed(0)}px;animation-delay:${dl}ms"`:''}/>`;
+    if(still||i<first){dots+=c;return}
+    const d=6+rnd(i+3)*6,ph=(t+rnd(i+5)*d)%d; // the phase follows the clock, so redrawing doesn't make dots jump
+    dots+=`<g class="fl" style="--d:${d.toFixed(1)}s;--fx:${((rnd(i+11)-.5)*6).toFixed(1)}px;--fy:${((rnd(i+13)-.5)*6).toFixed(1)}px;animation-delay:-${ph.toFixed(2)}s">${c}</g>`});
+  if(!wait)cloudSeen=n;
   cats.forEach((c,ci)=>{const a=-Math.PI/2+ci*span+span/2,x=cx+Math.cos(a)*(R1+14),y=cy+Math.sin(a)*(R1+14),an=Math.abs(Math.cos(a))<.25?'middle':Math.cos(a)>0?'start':'end';
     labs+=`<text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="${an}" font-size="13" font-weight="600" fill="var(--ink)">${C[c][narrow?1:0]}</text>`});
-  cloud.innerHTML=lines+dots+`<circle cx="${cx}" cy="${cy}" r="${cr}" fill="var(--sys)"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="14" font-weight="800" fill="var(--bg)">Claude</text>`+labs;
+  const live=isLive()&&!still;
+  const core=`<g class="${live?'live':''}">${live?`<circle class="ripple" cx="${cx}" cy="${cy}" r="${cr}" fill="none" stroke="var(--prompt)" stroke-width="2"/><circle class="ring" cx="${cx}" cy="${cy}" r="${cr+7}" fill="none" stroke="var(--prompt)" stroke-width="2" stroke-dasharray="3 9" stroke-linecap="round"/>`:''}
+    <g class="core"><circle cx="${cx}" cy="${cy}" r="${cr}" fill="var(--sys)"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="14" font-weight="800" fill="var(--bg)">Claude</text></g></g>`;
+  cloud.innerHTML=lines+`<g id="sparks"></g>`+dots+core+labs;
 }
+// sparks: tokens travelling from an event into Claude (what goes into the context). Often while live, rarely when idle.
+let sparkAt=0;
+function sparkTick(){
+  const now=performance.now();requestAnimationFrame(sparkTick);
+  if(calm.matches||document.hidden||!cloudPos.length||!cloudC||document.getElementById('cloud-sec').hidden)return;
+  const live=isLive();if(now-sparkAt<(live?420:2600))return;sparkAt=now;
+  const g=document.getElementById('sparks');if(!g||g.childElementCount>24)return;
+  const n=cloudPos.length,i=n-1-Math.floor(Math.pow(Math.random(),2)*Math.min(n,60)),[x,y,cat]=cloudPos[i],[cx,cy,cr]=cloudC;
+  const d=Math.hypot(x-cx,y-cy)||1,ex=cx+(x-cx)/d*cr,ey=cy+(y-cy)/d*cr,dur=(0.7+d/400).toFixed(2);
+  const ns='http://www.w3.org/2000/svg',c=document.createElementNS(ns,'circle');
+  c.setAttribute('r',live?2.6:2);c.setAttribute('fill',`var(--${cat})`);c.setAttribute('cx',x);c.setAttribute('cy',y);
+  for(const [attr,from,to] of [['cx',x,ex],['cy',y,ey],['opacity',live?1:.6,0]]){const a=document.createElementNS(ns,'animate');
+    a.setAttribute('attributeName',attr);a.setAttribute('from',from);a.setAttribute('to',to);a.setAttribute('dur',dur+'s');a.setAttribute('begin','indefinite');a.setAttribute('fill','freeze');
+    if(attr!=='opacity'){a.setAttribute('calcMode','spline');a.setAttribute('keyTimes','0;1');a.setAttribute('keySplines','.5 0 .7 1')}c.appendChild(a)}
+  g.appendChild(c);c.querySelectorAll('animate').forEach(a=>a.beginElement());setTimeout(()=>c.remove(),dur*1000+50);
+}
+requestAnimationFrame(sparkTick);
 function tipAt(el,fig,html,x,y){el.innerHTML=html;el.style.opacity=1;const fw=fig.clientWidth,w=el.offsetWidth;el.style.left=Math.max(0,Math.min(fw-w,x+12))+'px';el.style.top=Math.max(0,y-40)+'px'}
 const onCloud=ev=>{const t=ev.target.closest('circle[data-i]');if(!t){ctip.style.opacity=0;return}const e=S.ev[+t.dataset.i],r=cloud.getBoundingClientRect();
   tipAt(ctip,cloud.parentNode,`<b>${esc(e.label)}</b><br>${C[e.cat][0]} · ${fmt(e.tok)} tokens · turn ${e.turn}`,ev.clientX-r.left,ev.clientY-r.top)};
@@ -399,7 +451,7 @@ function online(on){const c=document.getElementById('conn'),b=document.getElemen
 let es=null;function connect(){if(location.protocol==='file:'){online(false);return}
   es=new EventSource('/events');es.onopen=()=>list();es.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(x){return}list();const ch=d.changed||[];
     if(ch.includes(sel)){if(F)pullFeed(F,showFeed);agents()}for(const id of ch)if(PIN.has(id))refreshPin(id)};es.onerror=()=>online(false)}
-setInterval(()=>{renderList();renderPins();if(AG.length)renderLanes()},30000);
+setInterval(()=>{renderList();renderPins();if(AG.length)renderLanes();if(S&&!S.remote)drawCloud()},30000);
 connect();
 }
 </script>
