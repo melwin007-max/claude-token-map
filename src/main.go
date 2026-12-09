@@ -37,12 +37,13 @@ var version = "dev"
 const scanEvery = 1500 * time.Millisecond
 
 var (
-	port  = envInt("TOKEN_MAP_PORT", envInt("PORT", 4321))
-	hours = envInt("HOURS", 24)
-	home  = mustHome()
-	base  = filepath.Join(firstNonEmpty(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "projects")
-	dir   = filepath.Join(home, ".claude", "token-map")
-	url   = fmt.Sprintf("http://localhost:%d", port)
+	port   = envInt("TOKEN_MAP_PORT", envInt("PORT", 4321))
+	hours  = envInt("HOURS", 24)
+	home   = mustHome()
+	cfgDir = firstNonEmpty(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude"))
+	base   = filepath.Join(cfgDir, "projects")
+	dir    = filepath.Join(home, ".claude", "token-map")
+	url    = fmt.Sprintf("http://localhost:%d", port)
 )
 
 func envInt(k string, d int) int {
@@ -83,6 +84,8 @@ type session struct {
 	byDay                                                 map[string]*dayTot
 	spark                                                 []int64
 	subRuns                                               map[string]bool
+	src, entry, host                                      string // src: "" (this computer), "cowork", "extra", "remote", "cloud"
+	remote                                                bool
 	agents                                                map[string]*agent
 	toolOwner                                             map[string]string // Agent/Task tool_use id -> agent id that made the call ("" = main)
 	toolInfo                                              map[string][2]string
@@ -91,12 +94,12 @@ type session struct {
 
 // agent is one subagent run: its own transcript file under <session>/subagents/.
 type agent struct {
-	id, file, typ, desc, model, toolUse, started string
-	depth                                        int
-	calls, ctx, peak, proc, out, last            int64
-	finished, metaDone                           bool
-	ids                                          map[string]use
-	acts                                         []string
+	id, file, typ, desc, model, toolUse, started, parent string
+	depth                                                int
+	calls, ctx, peak, proc, out, last                    int64
+	finished, metaDone                                   bool
+	ids                                                  map[string]use
+	acts                                                 []string
 }
 type fileState struct {
 	off     int64
@@ -105,10 +108,12 @@ type fileState struct {
 	project string
 	sub     bool
 	subName string
+	src     string
 }
 
 type line struct {
 	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	Entrypoint    string          `json:"entrypoint"`
 	Type          string          `json:"type"`
 	Subtype       string          `json:"subtype"`
 	Cwd           string          `json:"cwd"`
@@ -217,6 +222,9 @@ func onLine(s *session, o *line, subFile bool, subName string) {
 		}
 		if o.Timestamp != "" && s.started == "" {
 			s.started = o.Timestamp
+		}
+		if o.Entrypoint != "" {
+			s.entry = o.Entrypoint
 		}
 		if o.Type == "system" && o.Subtype == "compact_boundary" {
 			s.compacts++
@@ -435,8 +443,59 @@ func readMeta(a *agent) {
 	}
 }
 
-func classify(p string) (sid, project string, sub bool, subName string, ok bool) {
-	rel, err := filepath.Rel(base, p)
+// root is a "projects" folder holding Claude Code session files.
+type root struct{ dir, src string }
+
+var (
+	roots   []root
+	rootsAt time.Time
+)
+
+// coworkBases: where the Claude desktop app keeps Cowork sessions on this computer (undocumented; may change).
+func coworkBases() []string {
+	if d := os.Getenv("TOKEN_MAP_COWORK_DIR"); d != "" {
+		if d == "off" {
+			return nil
+		}
+		return []string{d}
+	}
+	var out []string
+	if a := os.Getenv("APPDATA"); a != "" {
+		out = append(out, filepath.Join(a, "Claude", "local-agent-mode-sessions"))
+	}
+	return append(out, filepath.Join(home, "Library", "Application Support", "Claude", "local-agent-mode-sessions"),
+		filepath.Join(home, ".config", "Claude", "local-agent-mode-sessions"))
+}
+
+// findRoots: ~/.claude/projects, the desktop app's Cowork session folders, and TOKEN_MAP_EXTRA_DIRS.
+func findRoots() []root {
+	rs := []root{{base, ""}}
+	seen := map[string]bool{filepath.Clean(base): true}
+	add := func(d, src string) {
+		if st, err := os.Stat(filepath.Join(d, "projects")); err == nil && st.IsDir() {
+			d = filepath.Join(d, "projects")
+		}
+		if d = filepath.Clean(d); !seen[d] {
+			seen[d] = true
+			rs = append(rs, root{d, src})
+		}
+	}
+	for _, d := range filepath.SplitList(os.Getenv("TOKEN_MAP_EXTRA_DIRS")) {
+		if d != "" {
+			add(d, "extra")
+		}
+	}
+	for _, c := range coworkBases() {
+		m, _ := filepath.Glob(filepath.Join(c, "*", "*", "*", ".claude", "projects"))
+		for _, d := range m {
+			add(d, "cowork")
+		}
+	}
+	return rs
+}
+
+func classify(rootDir, p string) (sid, project string, sub bool, subName string, ok bool) {
+	rel, err := filepath.Rel(rootDir, p)
 	if err != nil {
 		return
 	}
@@ -470,6 +529,7 @@ func walk(d string, depth int, out *[]string) {
 func resetSession(sid string) {
 	old := sessions[sid]
 	sessions[sid] = newSession(sid, old.project)
+	sessions[sid].src = old.src
 	for _, f := range files {
 		if f.sid == sid {
 			f.off, f.rem = 0, nil
@@ -515,8 +575,21 @@ func readNew(p string, f *fileState, size int64) bool {
 }
 
 func scan() {
+	if time.Since(rootsAt) > 30*time.Second {
+		rs := findRoots()
+		mu.Lock()
+		roots, rootsAt = rs, time.Now()
+		mu.Unlock()
+	}
 	var list []string
-	walk(base, 0, &list)
+	rootOf := map[string]root{}
+	for _, r := range roots { // only scan() writes roots, so reading it here without the lock is safe
+		n := len(list)
+		walk(r.dir, 0, &list)
+		for _, p := range list[n:] {
+			rootOf[p] = r
+		}
+	}
 	cutoff := time.Now().Add(-time.Duration(hours) * time.Hour)
 	changed := map[string]bool{}
 	mu.Lock()
@@ -530,14 +603,16 @@ func scan() {
 			if st.ModTime().Before(cutoff) {
 				continue
 			}
-			sid, project, sub, subName, ok := classify(p)
+			r := rootOf[p]
+			sid, project, sub, subName, ok := classify(r.dir, p)
 			if !ok {
 				continue
 			}
-			f = &fileState{sid: sid, project: project, sub: sub, subName: subName}
+			f = &fileState{sid: sid, project: project, sub: sub, subName: subName, src: r.src}
 			files[p] = f
-			if sessions[sid] == nil {
+			if sessions[sid] == nil || sessions[sid].remote { // a file beats telemetry for the same session
 				sessions[sid] = newSession(sid, project)
+				sessions[sid].src = r.src
 			}
 		}
 		s := sessions[f.sid]
@@ -600,6 +675,10 @@ type card struct {
 	Started   string  `json:"started"`
 	Subagents int     `json:"subagents"`
 	Running   int     `json:"agentsRunning"`
+	Source    string  `json:"source"`
+	Entry     string  `json:"entry"`
+	Host      string  `json:"host"`
+	Remote    bool    `json:"remote"`
 	Today     dayTot  `json:"today"`
 	Spark     []int64 `json:"spark"`
 }
@@ -610,7 +689,7 @@ func summary() map[string]any {
 	out := []card{}
 	mu.Lock()
 	for _, s := range sessions {
-		if s.file == "" {
+		if s.file == "" && !s.remote {
 			continue
 		}
 		var d dayTot
@@ -626,11 +705,14 @@ func summary() map[string]any {
 			}
 		}
 		out = append(out, card{s.id, s.project, s.cwd, s.branch, s.title, s.model, s.calls, s.ctx, s.peak, s.compacts,
-			s.last, s.started, len(s.subRuns), run, d, append([]int64{}, s.spark...)})
+			s.last, s.started, len(s.subRuns), run, s.src, s.entry, s.host, s.remote, d, append([]int64{}, s.spark...)})
 	}
 	mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Last > out[j].Last })
-	return map[string]any{"now": time.Now().UnixMilli(), "base": base, "hours": hours, "version": version, "today": tot, "sessions": out}
+	mu.Lock()
+	nr := len(roots)
+	mu.Unlock()
+	return map[string]any{"now": time.Now().UnixMilli(), "base": base, "roots": nr, "hub": hub.On, "hours": hours, "version": version, "today": tot, "sessions": out}
 }
 
 // agentState: "done" once Claude Code marks it finished; "running" if its file changed in the last 90 s; else "idle".
@@ -662,22 +744,24 @@ type agentCard struct {
 	Activity []string `json:"activity"`
 }
 
+func (s *session) parentOf(a *agent) string { return firstNonEmpty(a.parent, s.toolOwner[a.toolUse]) }
+
 // agentList returns a session's subagents, parents before children, oldest first.
 func agentList(s *session) []agentCard {
 	out := []agentCard{}
 	for _, a := range s.agents {
-		if a.file == "" {
+		if a.file == "" && !s.remote {
 			continue
 		}
 		info := s.toolInfo[a.toolUse]
-		parent := s.toolOwner[a.toolUse]
+		parent := s.parentOf(a)
 		depth := a.depth
 		if depth == 0 {
 			depth = 1
 			for p, n := parent, 0; p != "" && n < 8; n++ {
 				depth++
 				if pa := s.agents[p]; pa != nil {
-					p = s.toolOwner[pa.toolUse]
+					p = s.parentOf(pa)
 				} else {
 					break
 				}
@@ -749,6 +833,14 @@ func broadcast(b []byte) {
 // ---------- HTTP ----------
 
 func handler(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/v1/") {
+		hubHandler(w, r)
+		return
+	}
+	if !isLoopback(r) { // the dashboard and its API never answer other computers, even in hub mode
+		http.Error(w, "Local access only", http.StatusForbidden)
+		return
+	}
 	host := r.Host
 	if i := strings.LastIndex(host, ":"); i >= 0 && !strings.HasSuffix(host, "]") {
 		host = host[:i]
@@ -776,7 +868,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 		mu.Lock()
 		s := sessions[parts[0]]
-		if s == nil || s.file == "" {
+		if s == nil || (s.file == "" && !(s.remote && len(parts) == 2)) { // hub sessions have no transcript, only numbers
 			mu.Unlock()
 			http.Error(w, "Unknown session", http.StatusNotFound)
 			return
@@ -835,7 +927,8 @@ func serve() {
 	if _, err := os.Stat(base); err != nil {
 		fmt.Printf("Note: %s does not exist yet. Start a Claude Code session, or set CLAUDE_CONFIG_DIR.\n", base)
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	hub = loadHub()
+	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", bindAddr(), port))
 	if err != nil {
 		fmt.Println("Could not start:", err, "(another watcher may already be running)")
 		return
@@ -849,6 +942,9 @@ func serve() {
 		}
 	}()
 	fmt.Printf("Token map %s: watching %s (sessions from the last %dh)\nOpen %s  ·  Ctrl+C to stop\n", version, base, hours, url)
+	if hub.On {
+		fmt.Printf("Hub mode on: accepting OTLP/JSON usage at http://<this computer>:%d/v1/logs (secret required)\n", port)
+	}
 	if err := http.Serve(ln, http.HandlerFunc(handler)); err != nil {
 		fmt.Println("Could not start:", err, "(another watcher may already be running)")
 	}
@@ -969,18 +1065,34 @@ func start() bool {
 
 func main() {
 	cmd, hook := "open", false
+	var rest []string
 	for _, a := range os.Args[1:] {
-		switch a = strings.ToLower(a); a {
-		case "--hook":
+		switch l := strings.ToLower(a); {
+		case l == "--hook":
 			hook = true
-		case "open", "start", "stop", "status", "serve", "version", "--version":
-			cmd = a
+		case cmd == "open" && (l == "open" || l == "start" || l == "stop" || l == "status" || l == "serve" || l == "version" || l == "--version" ||
+			l == "hub" || l == "connect" || l == "disconnect"):
+			cmd = l
+		default:
+			rest = append(rest, a)
 		}
+	}
+	arg := func(i int) string {
+		if i < len(rest) {
+			return rest[i]
+		}
+		return ""
 	}
 	if hook && cmd == "open" {
 		cmd = "start"
 	}
 	switch cmd {
+	case "hub":
+		hubCmd(strings.ToLower(arg(0)))
+	case "connect":
+		connectCmd(arg(0), arg(1))
+	case "disconnect":
+		disconnectCmd()
 	case "serve":
 		serve()
 	case "version", "--version":
@@ -991,6 +1103,9 @@ func main() {
 				v = "(Node version)"
 			}
 			fmt.Printf("Token map %s is running at %s\n", v, url)
+			if loadHub().On {
+				fmt.Println("Hub mode is on (/token-map hub shows how to connect other computers).")
+			}
 		} else {
 			fmt.Println("Token map is not running.")
 		}
