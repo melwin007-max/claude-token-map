@@ -12,12 +12,12 @@ Everything stays local: the dashboard listens on `127.0.0.1` only and sends noth
 
 **All sessions at a glance**
 - A card for every active session: tokens in context right now, how full the context window is (200k or 1M, picked per session), the trend, number of model calls and subagents (and how many are running)
-- Tokens processed and output tokens for today, across all sessions
+- Tokens processed and output tokens across all sessions, for the time you pick: **3 h · 12 h · 1 day · 3 days · 7 days · All** (the last 30 days, which is how long Claude Code keeps session files by default)
 - **Pinned sessions** — pin up to 4 sessions to watch them side by side, each updating live with its context, trend, top context eaters and subagents
 
 **Deep dive into one session**
 - **Subagents** — one lane per subagent: what it was asked to do, its own context and tokens, its latest actions (files read, commands run), and whether it is running or done. Nested subagents sit under the one that started them. Open any lane to see that subagent's full breakdown
-- **Session cloud** — every event in the session, sized by tokens
+- **Session cloud** — every event in the session, sized by tokens, around a pulsing orange core. The core beats like a heart: calmly when the session is idle and faster while it works, with an extra beat on new events, and each beat sends pulses out along the lines. New events fly out from the centre. Nothing moves if your system is set to reduce motion
 - **What eats context** — file reads, tool output, replies and more, side by side
 - **Tokens over time** — how the context grew, call by call
 - **Before you type** — the startup block that loads before your first message
@@ -92,7 +92,8 @@ Set these environment variables before starting Claude Code:
 | Variable | Default | What it changes |
 |---|---|---|
 | `TOKEN_MAP_PORT` | `4321` | Port for the dashboard |
-| `HOURS` | `24` | How far back to show sessions |
+| `HOURS` | `24` | The time filter the page starts with (you can change it on the page; it is remembered) |
+| `TOKEN_MAP_MAX_DAYS` | `30` | How far back sessions are loaded, for the "All" filter |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Where your Claude Code config lives, if not the default |
 | `TOKEN_MAP_EXTRA_DIRS` | (none) | More folders with Claude Code session files, separated by `:` (`;` on Windows), for example a second config folder |
 | `TOKEN_MAP_COWORK_DIR` | auto | Where the desktop app keeps Cowork sessions; `off` turns that off |
@@ -124,7 +125,7 @@ Claude Code's session file format is not a public interface and may change betwe
 | The dashboard won't open | Run `/token-map status`, then check the log at `~/.claude/token-map/watcher.log` |
 | Port 4321 is already in use | Set `TOKEN_MAP_PORT` to another port and restart Claude Code |
 | "needs Node.js" message | The program couldn't be downloaded; let Claude install Node.js (LTS), then run `/token-map` again |
-| No sessions shown | Make sure you're running Claude Code on this computer (not in the desktop app's sandbox), or raise `HOURS` |
+| No sessions shown | Make sure you're running Claude Code on this computer (not in the desktop app's sandbox), or pick a longer time on the page (up to All) |
 
 ## Uninstall
 
@@ -144,7 +145,7 @@ Then delete the `~/.claude/token-map` folder to remove the downloaded program an
 2. Push to `main`.
 3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.3.1` → files appear in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.4.0` → files appear in `dist/`.
 
 ### Repository layout
 
