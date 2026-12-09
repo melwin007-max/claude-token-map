@@ -2,7 +2,7 @@
 # Finds (or downloads once) the token-map program for this computer, then runs it.
 # Falls back to Node.js if the program can't be downloaded and Node is installed.
 #   sh launch.sh [open|start|stop|status] [--hook]
-VERSION="0.2.1"
+VERSION="0.2.2"
 REPO="melwin007-max/claude-token-map"   # your GitHub repo: release files are downloaded from here
 
 ROOT=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ fetch() {
   say "Downloading the token map program for $os/$arch (one time, about 6 MB)…"
   url="${TOKEN_MAP_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
   tmp="$BIN.part.$$"
-  if curl -fsSL --max-time 120 -o "$tmp" "$url/$NAME" && curl -fsSL --max-time 30 -o "$tmp.sums" "$url/checksums.txt"; then
+  if curl -fsL --max-time 120 -o "$tmp" "$url/$NAME" 2>/dev/null && curl -fsL --max-time 30 -o "$tmp.sums" "$url/checksums.txt" 2>/dev/null; then
     want=$(grep " \*\{0,1\}$NAME\$" "$tmp.sums" | cut -d' ' -f1)
     got=$( (sha256sum "$tmp" 2>/dev/null || shasum -a 256 "$tmp" 2>/dev/null) | cut -d' ' -f1)
     if [ -n "$want" ] && [ "$want" = "$got" ]; then
