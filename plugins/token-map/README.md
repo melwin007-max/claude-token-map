@@ -2,7 +2,7 @@
 
 **See where your Claude Code tokens go — live, on your own computer.**
 
-A live dashboard of every Claude Code session on your machine: how full each context window is, what is filling it, tokens over time, the startup block, skills used, and ranked ways to save. Runs locally on `127.0.0.1`; sends nothing anywhere.
+A live dashboard of every Claude Code session on your machine: how full each context window is, what is filling it, each subagent in its own lane, up to 4 pinned sessions side by side, tokens over time, the startup block, skills used, and ranked ways to save. Runs locally on `127.0.0.1`; sends nothing anywhere.
 
 ## Install
 
