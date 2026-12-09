@@ -1,57 +1,119 @@
 # Token Map for Claude Code
 
-A live dashboard of where your Claude Code tokens go. It watches every session on your computer and shows, in your browser:
+**See where your Claude Code tokens go — live, on your own computer.**
 
-- every active session as a card: tokens in context now, how full the window is, trend, calls, subagents
-- tokens processed and output tokens today, across all sessions
-- for the session you pick: a cloud of every event, what eats the context, tokens over time, the startup block, skills used, and ranked ways to save
+Token Map is a Claude Code plugin that watches every Claude Code session on your machine and turns it into a live dashboard in your browser. It shows how full each session's context window is, what is filling it, and what you can do to use fewer tokens.
 
-Everything runs on your own computer. The program listens on `127.0.0.1` only and sends nothing anywhere.
+Everything stays local: the dashboard listens on `127.0.0.1` only and sends nothing anywhere.
+
+---
+
+## What you get
+
+**All sessions at a glance**
+- A card for every active session: tokens in context right now, how full the context window is, the trend, number of model calls and subagents
+- Tokens processed and output tokens for today, across all sessions
+
+**Deep dive into one session**
+- **Session cloud** — every event in the session, sized by tokens
+- **What eats context** — file reads, tool output, replies and more, side by side
+- **Tokens over time** — how the context grew, call by call
+- **Before you type** — the startup block that loads before your first message
+- **Skills** — which skills were used
+- **Ways to save** — suggestions ranked for this specific session
 
 ## Install
 
-In Claude Code:
+In Claude Code, run:
 
 ```
-/plugin marketplace add wizard-art007/claude-token-map
+/plugin marketplace add melwin007-max/claude-token-map
 /plugin install token-map@token-map-tools
 ```
 
-Restart Claude Code, then type `/token-map` in Claude Code running in a terminal (or VS Code) on your computer. It watches Claude Code sessions, so it does not work from inside the Claude desktop app's chat, which runs commands in its own sandbox. Nothing else to install: the first run downloads a small program for your computer (about 6 MB) from this repo's releases and checks it against its published checksum. If the download isn't possible and Node.js is installed, it uses Node instead; if neither works, Claude offers to install Node for you.
+Restart Claude Code. That's it — nothing else to install.
+
+On first use, the plugin downloads a small program for your system (about 6 MB) from this repo's [releases](https://github.com/melwin007-max/claude-token-map/releases) and verifies it against the published checksum. If the download isn't possible and Node.js is installed, it runs on Node instead. If neither works, Claude offers to install Node.js for you.
+
+> **Where to run it:** use Claude Code in a terminal or in VS Code on your computer. It does not work from inside the Claude desktop app's chat, which runs commands in its own sandbox and can't see your local sessions.
 
 ## Use
 
 | Command | What it does |
 |---|---|
-| `/token-map` | Opens http://localhost:4321 in your browser |
-| `/token-map status` | Says whether it is running |
+| `/token-map` | Opens the dashboard at http://localhost:4321 |
+| `/token-map status` | Tells you whether it's running |
 | `/token-map stop` | Stops it (it starts again with your next session) |
 
-## Settings (environment variables)
+The dashboard starts automatically in the background whenever a Claude Code session starts.
 
-- `TOKEN_MAP_PORT`: port for the dashboard (default 4321)
-- `HOURS`: how far back to show sessions (default 24)
-- `CLAUDE_CONFIG_DIR`: if your Claude Code config is not in `~/.claude`
+## Supported systems
 
-Logs: `~/.claude/token-map/watcher.log`
+macOS, Linux and Windows, on Intel/AMD (x64) and ARM64. Any other system works through the Node.js fallback.
+
+## Settings
+
+Set these environment variables before starting Claude Code:
+
+| Variable | Default | What it changes |
+|---|---|---|
+| `TOKEN_MAP_PORT` | `4321` | Port for the dashboard |
+| `HOURS` | `24` | How far back to show sessions |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Where your Claude Code config lives, if not the default |
 
 ## How the numbers work
 
-Totals come from the usage Claude Code records for each model call (input including cache, plus output; subagents included). The split by kind (file reads, tool output, replies…) is estimated at about 4 characters per token. For the exact split of the startup block, run `/context` in Claude Code. Claude Code's session file format is not a public interface and may change between versions.
+- **Totals** come from the usage Claude Code records for each model call: input (including cache) plus output, with subagents included.
+- **The split by kind** (file reads, tool output, replies…) is an estimate at about 4 characters per token.
+- For the exact breakdown of the startup block, run `/context` in Claude Code.
 
-## Releasing a new version (maintainers)
+Claude Code's session file format is not a public interface and may change between versions, which can affect the numbers.
+
+## Privacy
+
+- Reads only your local Claude Code session files (`~/.claude/projects`)
+- Serves the dashboard on `127.0.0.1` only and accepts requests for `localhost` only
+- The program itself goes online only once: the first-time download from this repo's releases
+- The dashboard page loads its font from Google Fonts; no session data is included in that request
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| The dashboard won't open | Run `/token-map status`, then check the log at `~/.claude/token-map/watcher.log` |
+| Port 4321 is already in use | Set `TOKEN_MAP_PORT` to another port and restart Claude Code |
+| "needs Node.js" message | The program couldn't be downloaded; let Claude install Node.js (LTS), then run `/token-map` again |
+| No sessions shown | Make sure you're running Claude Code on this computer (not in the desktop app's sandbox), or raise `HOURS` |
+
+## Uninstall
+
+```
+/plugin uninstall token-map@token-map-tools
+```
+
+Then delete the `~/.claude/token-map` folder to remove the downloaded program and logs.
+
+---
+
+## For maintainers
+
+### Releasing a new version
 
 1. Set the same new version in `plugins/token-map/scripts/launch.sh` (`VERSION=`) and `plugins/token-map/.claude-plugin/plugin.json`.
 2. Push to `main`.
-3. The Release workflow builds the program for macOS, Linux and Windows (Intel and ARM) and publishes release `v<version>` with `checksums.txt`. It skips versions already released, and fails with a clear message if the two versions or the repo name in `launch.sh` don't match.
+3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.2.0` → files in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.2.1` → files appear in `dist/`.
 
-## Layout
+### Repository layout
 
 ```
 .claude-plugin/marketplace.json   marketplace that lists the plugin
-plugins/token-map/                the plugin (command, hook, launcher, page, Node fallback)
+plugins/token-map/                the plugin: command, startup hook, launcher, dashboard page, Node fallback
 src/                              Go source of the program (the page is embedded at build time)
 .github/workflows/release.yml     builds and publishes the program when the version changes
 ```
+
+## License
+
+[MIT](LICENSE) © 2026 melwin007-max
