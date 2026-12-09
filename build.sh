@@ -11,5 +11,5 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
   echo "building $os/$arch"
   (cd src && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "../dist/token-map-$os-$arch$ext" .)
 done
-(cd dist && (sha256sum * 2>/dev/null || shasum -a 256 *) > checksums.txt)
+(cd dist && (sha256sum token-map-* 2>/dev/null || shasum -a 256 token-map-*) > checksums.txt)
 ls -lh dist
