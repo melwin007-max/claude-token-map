@@ -21,7 +21,50 @@ const clip = (s, n = 70) => { s = String(s).replace(/<[^>]+>/g, ' ').replace(/\s
 
 function newSession(sid, project) {
   return { id: sid, project, file: null, cwd: '', branch: '', title: '', model: '', calls: 0, ctx: 0, peak: 0,
-    compacts: 0, last: 0, started: '', ids: new Map(), byDay: {}, spark: [], subRuns: new Set() };
+    compacts: 0, last: 0, started: '', ids: new Map(), byDay: {}, spark: [], subRuns: new Set(),
+    agents: new Map(), toolOwner: new Map(), toolInfo: new Map(), doneIds: new Set() };
+}
+const agentId = (subName, fb) => (subName || '').replace(/^agent-/, '').replace(/\.jsonl$/, '') || fb || '';
+function getAgent(s, id) {
+  let a = s.agents.get(id);
+  if (!a) { a = { id, file: '', typ: '', desc: '', model: '', toolUse: '', started: '', depth: 0, calls: 0, ctx: 0, peak: 0, proc: 0, out: 0, last: 0,
+    finished: s.doneIds.has(id), metaDone: false, ids: new Map(), acts: [] }; s.agents.set(id, a); }
+  return a;
+}
+function actLabel(name, p) {
+  p = p || {}; const base = x => String(x || '').split(/[\\/]/).pop();
+  switch (name) {
+    case 'Read': case 'Edit': case 'Write': case 'MultiEdit': case 'NotebookEdit': return name + ' ' + base(p.file_path || p.notebook_path);
+    case 'Bash': return 'Bash: ' + clip(p.command || '', 48);
+    case 'Grep': case 'Glob': return name + ' ' + clip(p.pattern || '', 40);
+    case 'WebFetch': return 'Fetch ' + clip(p.url || '', 48);
+    case 'WebSearch': return 'Search ' + clip(p.query || '', 44);
+    case 'Agent': case 'Task': return 'Subagent: ' + clip(p.description || '', 44);
+    case 'Skill': return 'Skill ' + (p.skill || p.command || '');
+  }
+  return String(name).replace(/^mcp__/, '').replace(/__/g, ' ');
+}
+function readMeta(a) {
+  if (!a.file || (a.metaDone && a.finished)) return;
+  let m; try { m = JSON.parse(fs.readFileSync(a.file.replace(/\.jsonl$/, '.meta.json'), 'utf8')); } catch { return; }
+  a.metaDone = true; a.typ = m.agentType || a.typ; a.desc = m.description || a.desc; a.toolUse = m.toolUseId || a.toolUse;
+  a.depth = m.spawnDepth || 0; if (!a.model) a.model = m.model || ''; if (m.finished) a.finished = true;
+}
+function agentState(a) { return a.finished ? 'done' : Date.now() - a.last < 90e3 ? 'running' : 'idle'; }
+function agentList(s) {
+  const out = [];
+  for (const a of s.agents.values()) {
+    if (!a.file) continue;
+    const info = s.toolInfo.get(a.toolUse) || ['', ''], parent = s.toolOwner.get(a.toolUse) || '';
+    let depth = a.depth;
+    if (!depth) { depth = 1; for (let p = parent, n = 0; p && n < 8; n++) { depth++; const pa = s.agents.get(p); if (!pa) break; p = s.toolOwner.get(pa.toolUse) || ''; } }
+    out.push({ id: a.id, type: a.typ || info[1], desc: a.desc || info[0], model: a.model, parent, depth, state: agentState(a), calls: a.calls,
+      ctx: a.ctx, peak: a.peak, proc: a.proc, out: a.out, started: a.started, last: a.last, activity: a.acts.slice() });
+  }
+  out.sort((x, y) => x.started < y.started ? -1 : x.started > y.started ? 1 : 0);
+  const known = new Set(out.map(c => c.id)), tree = [], add = p => { for (const c of out) if (c.parent === p) { tree.push(c); add(c.id); } };
+  add(''); for (const c of out) if (c.parent && !known.has(c.parent)) tree.push(c);
+  return tree;
 }
 
 function addUsage(s, key, ctx, out, day, sign) {
@@ -35,6 +78,17 @@ function onLine(s, o, isSubFile, subName) {
   if (o.timestamp && !s.started && !isSubFile) s.started = o.timestamp;
   if (o.type === 'system' && o.subtype === 'compact_boundary' && !isSubFile) s.compacts++;
   const m = o.message; if (!m) return;
+  const aid = agentId(subName, o.agentId), a = isSubFile ? getAgent(s, aid) : null;
+  if (a && !a.started) a.started = o.timestamp || '';
+  const r = o.toolUseResult;
+  if (o.type === 'user' && r && typeof r === 'object' && r.agentId && (!r.status || r.status === 'completed')) {
+    s.doneIds.add(r.agentId); const x = s.agents.get(r.agentId); if (x) x.finished = true;
+  }
+  if (o.type === 'assistant' && Array.isArray(m.content)) for (const b of m.content) {
+    if (b.type !== 'tool_use') continue;
+    if (b.name === 'Agent' || b.name === 'Task') { s.toolOwner.set(b.id, isSubFile ? aid : ''); s.toolInfo.set(b.id, [(b.input || {}).description || '', (b.input || {}).subagent_type || '']); }
+    if (a) { a.acts.push(actLabel(b.name, b.input)); if (a.acts.length > 6) a.acts.shift(); }
+  }
   if (o.type === 'user' && !s.title && !isSubFile && !o.isSidechain && !o.isMeta) {
     const c = typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? (m.content.find(b => b.type === 'text') || {}).text : '';
     if (c && !/^\s*</.test(c)) s.title = clip(c);
@@ -46,7 +100,16 @@ function onLine(s, o, isSubFile, subName) {
   if (prev) addUsage(s, key, prev.ctx, prev.out, prev.day, -1);
   s.ids.set(key, { ctx, out, day });
   addUsage(s, key, ctx, out, day, 1);
-  if (side) { s.subRuns.add(subName || o.agentId || 'sidechain'); return; }
+  if (side) {
+    s.subRuns.add(subName || o.agentId || 'sidechain');
+    if (a) {
+      const id = m.id || o.uuid || key, pa = a.ids.get(id);
+      if (pa) { a.proc -= pa.ctx + pa.out; a.out -= pa.out; } else a.calls++;
+      a.ids.set(id, { ctx, out }); a.proc += ctx + out; a.out += out; a.ctx = ctx + out; a.peak = Math.max(a.peak, a.ctx);
+      if (m.model && m.model !== '<synthetic>') a.model = m.model;
+    }
+    return;
+  }
   if (m.model && m.model !== '<synthetic>') s.model = m.model;
   if (!prev) { s.calls++; s.spark.push(ctx + out); if (s.spark.length > 120) s.spark.shift(); }
   else s.spark[s.spark.length - 1] = ctx + out;
@@ -105,10 +168,14 @@ function scan() {
       f = { off: 0, rem: Buffer.alloc(0), ...c }; files.set(p, f);
       if (!sess.has(c.sid)) sess.set(c.sid, newSession(c.sid, c.project));
     }
-    const s = sess.get(f.sid);
+    let s = sess.get(f.sid);
     if (!f.sub) s.file = p;
     s.last = Math.max(s.last, st.mtimeMs);
-    try { if (readNew(p, f, st)) changed.add(f.sid); } catch (e) { /* file busy; next scan */ }
+    let grew = false;
+    try { grew = readNew(p, f, st); } catch (e) { /* file busy; next scan */ }
+    s = sess.get(f.sid);
+    if (f.sub) { const a = getAgent(s, agentId(f.subName)); a.file = p; a.last = Math.max(a.last, st.mtimeMs); if (grew || !a.metaDone) readMeta(a); }
+    if (grew) changed.add(f.sid);
   }
   for (const [sid, s] of sess) if (s.last < cutoff) { sess.delete(sid); for (const [p, f] of files) if (f.sid === sid) files.delete(p); }
   if (changed.size) broadcast({ changed: [...changed] });
@@ -122,6 +189,7 @@ function summary() {
     const d = s.byDay[today] || { proc: 0, out: 0 }; proc += d.proc; outTok += d.out;
     out.push({ id: s.id, project: s.project, cwd: s.cwd, branch: s.branch, title: s.title, model: s.model, calls: s.calls,
       ctx: s.ctx, peak: s.peak, compacts: s.compacts, last: s.last, started: s.started, subagents: s.subRuns.size,
+      agentsRunning: [...s.agents.values()].filter(a => a.file && agentState(a) === 'running').length,
       today: d, spark: s.spark });
   }
   out.sort((a, b) => b.last - a.last);
@@ -142,14 +210,21 @@ const server = http.createServer((req, res) => {
     fs.readFile(PAGE, (e, b) => e ? send(res, 500, 'text/plain', 'token-map.html must sit next to token-watcher.js') : send(res, 200, 'text/html; charset=utf-8', b));
   } else if (url.pathname === '/api/sessions') {
     send(res, 200, 'application/json', JSON.stringify(summary()));
+  } else if (url.pathname === '/api/whoami') {
+    send(res, 200, 'application/json', JSON.stringify({ app: 'token-map', pid: process.pid, port: PORT, version: 'node' }));
   } else if (url.pathname.startsWith('/api/session/')) {
-    const s = sess.get(decodeURIComponent(url.pathname.slice(13)));
+    const parts = url.pathname.slice(13).split('/').map(decodeURIComponent), s = sess.get(parts[0]);
     if (!s || !s.file) return send(res, 404, 'text/plain', 'Unknown session');
     const from = Math.max(0, +url.searchParams.get('from') || 0);
-    fs.stat(s.file, (e, st) => {
+    if (parts.length === 2 && parts[1] === 'agents') return send(res, 200, 'application/json', JSON.stringify({ agents: agentList(s) }));
+    let file = null;
+    if (parts.length === 1) file = s.file;
+    else if (parts.length === 3 && parts[1] === 'agent' && s.agents.get(parts[2]) && s.agents.get(parts[2]).file) file = s.agents.get(parts[2]).file;
+    if (!file) return send(res, 404, 'text/plain', 'Not found');
+    fs.stat(file, (e, st) => {
       if (e) return send(res, 404, 'text/plain', 'Gone');
       if (from > st.size) return send(res, 200, 'text/plain', '', { 'X-Next': '0', 'X-Reset': '1' });
-      const len = st.size - from, b = Buffer.alloc(len), fd = fs.openSync(s.file, 'r');
+      const len = st.size - from, b = Buffer.alloc(len), fd = fs.openSync(file, 'r');
       try { fs.readSync(fd, b, 0, len, from); } finally { fs.closeSync(fd); }
       const cut = b.lastIndexOf(10) + 1;
       send(res, 200, 'text/plain; charset=utf-8', b.subarray(0, cut), { 'X-Next': String(from + cut) });
@@ -165,6 +240,7 @@ scan(); setInterval(scan, SCAN_MS);
 setInterval(() => { for (const r of clients) r.write(': ping\n\n'); }, 15000);
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use; another watcher is probably running.` : e.message); process.exit(0); });
 server.listen(PORT, '127.0.0.1', () => {
+  try { const d = path.join(os.homedir(), '.claude', 'token-map'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `watcher-${PORT}.pid`), String(process.pid)); } catch { }
   console.log(`Token watcher: watching ${BASE} (sessions from the last ${HOURS}h)`);
   console.log(`Open http://localhost:${PORT}   ·   Ctrl+C to stop`);
 });
