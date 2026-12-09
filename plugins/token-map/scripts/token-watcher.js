@@ -9,6 +9,25 @@ const fs = require('fs'), path = require('path'), http = require('http'), os = r
 const PORT = +process.env.PORT || 4321;
 const HOURS = +process.env.HOURS || 24;              // only sessions touched in this many hours
 const BASE = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+// Extra places with Claude Code session files: the desktop app's Cowork sessions and TOKEN_MAP_EXTRA_DIRS.
+function coworkBases() {
+  const d = process.env.TOKEN_MAP_COWORK_DIR; if (d) return d === 'off' ? [] : [d];
+  const h = os.homedir(), out = [];
+  if (process.env.APPDATA) out.push(path.join(process.env.APPDATA, 'Claude', 'local-agent-mode-sessions'));
+  return out.concat(path.join(h, 'Library', 'Application Support', 'Claude', 'local-agent-mode-sessions'), path.join(h, '.config', 'Claude', 'local-agent-mode-sessions'));
+}
+const subdirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(d, e.name)); } catch { return []; } };
+function findRoots() {
+  const rs = [{ dir: BASE, src: '' }], seen = new Set([path.resolve(BASE)]);
+  const add = (d, src) => { try { if (fs.statSync(path.join(d, 'projects')).isDirectory()) d = path.join(d, 'projects'); } catch { }
+    d = path.resolve(d); if (!seen.has(d)) { seen.add(d); rs.push({ dir: d, src }); } };
+  for (const d of (process.env.TOKEN_MAP_EXTRA_DIRS || '').split(path.delimiter)) if (d) add(d, 'extra');
+  for (const c of coworkBases()) for (const a of subdirs(c)) for (const b of subdirs(a)) for (const s of subdirs(b)) {
+    const p = path.join(s, '.claude', 'projects'); try { if (fs.statSync(p).isDirectory()) add(p, 'cowork'); } catch { }
+  }
+  return rs;
+}
+let roots = [], rootsAt = 0;
 const PAGE = path.join(__dirname, 'token-map.html');
 const SCAN_MS = 1500;
 
@@ -74,6 +93,7 @@ function addUsage(s, key, ctx, out, day, sign) {
 
 function onLine(s, o, isSubFile, subName) {
   if (o.cwd && !isSubFile) s.cwd = o.cwd;
+  if (o.entrypoint && !isSubFile) s.entry = o.entrypoint;
   if (o.gitBranch && !isSubFile) s.branch = o.gitBranch;
   if (o.timestamp && !s.started && !isSubFile) s.started = o.timestamp;
   if (o.type === 'system' && o.subtype === 'compact_boundary' && !isSubFile) s.compacts++;
@@ -116,8 +136,8 @@ function onLine(s, o, isSubFile, subName) {
   s.ctx = ctx + out; s.peak = Math.max(s.peak, s.ctx);
 }
 
-function classify(p) {
-  const parts = path.relative(BASE, p).split(path.sep);
+function classify(rootDir, p) {
+  const parts = path.relative(rootDir, p).split(path.sep);
   if (parts.length === 2) return { sid: parts[1].replace(/\.jsonl$/, ''), project: parts[0], sub: false };
   const i = parts.indexOf('subagents');
   if (i > 0) return { sid: parts[i - 1], project: parts[0], sub: true, subName: parts[parts.length - 1] };
@@ -134,7 +154,7 @@ function walk(dir, depth, out) {
 }
 
 function resetSession(sid) {
-  const old = sess.get(sid); sess.set(sid, newSession(sid, old.project));
+  const old = sess.get(sid); sess.set(sid, Object.assign(newSession(sid, old.project), { src: old.src }));
   for (const f of files.values()) if (f.sid === sid) { f.off = 0; f.rem = Buffer.alloc(0); }
 }
 
@@ -158,15 +178,17 @@ function readNew(p, f, st) {
 
 function scan() {
   const list = [], changed = new Set(), cutoff = Date.now() - HOURS * 3600e3;
-  walk(BASE, 0, list);
+  if (Date.now() - rootsAt > 30e3) { roots = findRoots(); rootsAt = Date.now(); }
+  const rootOf = new Map();
+  for (const r of roots) { const n = list.length; walk(r.dir, 0, list); for (const p of list.slice(n)) rootOf.set(p, r); }
   for (const p of list) {
     let st; try { st = fs.statSync(p); } catch { continue; }
     if (st.mtimeMs < cutoff && !files.has(p)) continue;
     let f = files.get(p);
     if (!f) {
-      const c = classify(p); if (!c) continue;
-      f = { off: 0, rem: Buffer.alloc(0), ...c }; files.set(p, f);
-      if (!sess.has(c.sid)) sess.set(c.sid, newSession(c.sid, c.project));
+      const r = rootOf.get(p), c = classify(r.dir, p); if (!c) continue;
+      f = { off: 0, rem: Buffer.alloc(0), ...c, src: r.src }; files.set(p, f);
+      if (!sess.has(c.sid)) sess.set(c.sid, Object.assign(newSession(c.sid, c.project), { src: r.src }));
     }
     let s = sess.get(f.sid);
     if (!f.sub) s.file = p;
@@ -189,11 +211,12 @@ function summary() {
     const d = s.byDay[today] || { proc: 0, out: 0 }; proc += d.proc; outTok += d.out;
     out.push({ id: s.id, project: s.project, cwd: s.cwd, branch: s.branch, title: s.title, model: s.model, calls: s.calls,
       ctx: s.ctx, peak: s.peak, compacts: s.compacts, last: s.last, started: s.started, subagents: s.subRuns.size,
+      source: s.src || '', entry: s.entry || '', host: '', remote: false,
       agentsRunning: [...s.agents.values()].filter(a => a.file && agentState(a) === 'running').length,
       today: d, spark: s.spark });
   }
   out.sort((a, b) => b.last - a.last);
-  return { now: Date.now(), base: BASE, hours: HOURS, today: { proc, out: outTok }, sessions: out };
+  return { now: Date.now(), base: BASE, roots: roots.length, hub: false, hours: HOURS, today: { proc, out: outTok }, sessions: out };
 }
 
 function broadcast(obj) { const msg = 'data: ' + JSON.stringify(obj) + '\n\n'; for (const r of clients) r.write(msg); }
