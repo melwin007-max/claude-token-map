@@ -46,8 +46,40 @@ On first use, the plugin downloads a small program for your system (about 6 MB) 
 | `/token-map` | Opens the dashboard at http://localhost:4321 |
 | `/token-map status` | Tells you whether it's running |
 | `/token-map stop` | Stops it (it starts again with your next session) |
+| `/token-map hub on` / `hub off` / `hub` | Collect usage from other computers on this one (see [Other computers and cloud sessions](#other-computers-and-cloud-sessions)) |
+| `/token-map connect <address> <secret>` | Send this computer's usage to a hub |
+| `/token-map disconnect` | Stop sending usage to the hub |
 
 The dashboard starts automatically in the background whenever a Claude Code session starts.
+
+### Which sessions appear
+
+| Where you use Claude | Shown? | How |
+|---|---|---|
+| Claude Code in a terminal or VS Code on this computer | Yes, in full detail | From the session files in `~/.claude/projects` |
+| Claude desktop app, Code tab | Expected, not yet confirmed | It runs Claude Code on this computer, which normally writes to the same folder |
+| Claude desktop app, Cowork (on this computer) | Yes, in full detail (experimental) | From the desktop app's session folder; this location is undocumented and may change |
+| Claude Code on another computer | Yes, numbers only, with hub mode | Claude Code's built-in telemetry, sent to your hub |
+| Claude Code on the web (cloud sessions) | Yes, numbers only, with hub mode and a public https address | Same telemetry, set in the cloud environment |
+| Chats in the Claude app or claude.ai, and Cowork running in the cloud | No | They don't run Claude Code on your computer. An organization admin can send Cowork telemetry to a hub |
+
+Each card shows where the session runs: **Terminal**, **VS Code**, **Desktop app**, **Cowork**, **Remote** or **Cloud**.
+
+### Other computers and cloud sessions
+
+One computer is the **hub**; the others send their token usage to it.
+
+1. On the hub computer, in Claude Code: `/token-map hub on`. It prints a line like `/token-map connect http://192.168.1.20:4321 <secret>`.
+2. On each other computer (with this plugin installed), run that line in Claude Code, then restart Claude Code there.
+3. Their sessions appear on the hub's dashboard, marked **Remote** with the computer's name.
+
+What `connect` does: it adds a few settings to the `env` block of `~/.claude/settings.json` that turn on Claude Code's [built-in telemetry](https://code.claude.com/docs/en/monitoring-usage) for logs only, sent as OTLP JSON to the hub with the secret (`CLAUDE_CODE_ENABLE_TELEMETRY`, `OTEL_LOGS_EXPORTER`, `OTEL_EXPORTER_OTLP_LOGS_*`, and `host.name` in `OTEL_RESOURCE_ATTRIBUTES`). A backup of your original file is kept as `settings.json.token-map.bak`. `disconnect` removes exactly what `connect` added. If telemetry is already set up on that computer (for example by your company), `connect` refuses and changes nothing.
+
+What the hub receives: for each model call, the token counts, model, session id, subagent id and the computer name. Prompts, replies, code and file contents are not sent (Claude Code redacts them by default, and `connect` keeps it that way). Remote sessions therefore show tokens, context size, calls, trend and subagents, but not the "What eats context" breakdown.
+
+Security: the dashboard and its data stay private to the hub computer even in hub mode; other computers can only send usage, and only with the secret. Twenty wrong secrets from one address in ten minutes lock that address out for a while. Your firewall may ask to allow the token map: allow it on private networks only. The hub keeps remote sessions in memory: restarting it clears them.
+
+Cloud sessions (Claude Code on the web): the hub needs a public **https** address (for example through Cloudflare Tunnel or Tailscale Funnel to port 4321). In the cloud environment's settings, set the same variables `connect` writes, with that https address, and allow its domain in the environment's network settings; then start a new cloud session. Cloud sessions show as **Cloud**.
 
 ## Supported systems
 
@@ -62,6 +94,10 @@ Set these environment variables before starting Claude Code:
 | `TOKEN_MAP_PORT` | `4321` | Port for the dashboard |
 | `HOURS` | `24` | How far back to show sessions |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Where your Claude Code config lives, if not the default |
+| `TOKEN_MAP_EXTRA_DIRS` | (none) | More folders with Claude Code session files, separated by `:` (`;` on Windows), for example a second config folder |
+| `TOKEN_MAP_COWORK_DIR` | auto | Where the desktop app keeps Cowork sessions; `off` turns that off |
+| `TOKEN_MAP_HUB`, `TOKEN_MAP_SECRET` | from `/token-map hub` | Turn hub mode on (`1`) or off (`0`) and set its secret, instead of the command |
+| `TOKEN_MAP_BIND` | `127.0.0.1` (`0.0.0.0` in hub mode) | Network address to listen on |
 
 ## How the numbers work
 
@@ -75,8 +111,9 @@ Claude Code's session file format is not a public interface and may change betwe
 
 ## Privacy
 
-- Reads only your local Claude Code session files (`~/.claude/projects`)
-- Serves the dashboard on `127.0.0.1` only and accepts requests for `localhost` only
+- Reads only your local Claude Code session files (`~/.claude/projects`, and the desktop app's Cowork folder if there is one)
+- Serves the dashboard to this computer only: it listens on `127.0.0.1` and answers requests from this computer for `localhost` only
+- Hub mode is off unless you turn it on. When it is on, other computers can only send usage numbers, with the secret; they can't see the dashboard
 - The program itself goes online only once: the first-time download from this repo's releases
 - The dashboard page loads its font from Google Fonts; no session data is included in that request
 
@@ -107,7 +144,7 @@ Then delete the `~/.claude/token-map` folder to remove the downloaded program an
 2. Push to `main`.
 3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.2.2` → files appear in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.3.0` → files appear in `dist/`.
 
 ### Repository layout
 
