@@ -11,10 +11,12 @@ Everything stays local: the dashboard listens on `127.0.0.1` only and sends noth
 ## What you get
 
 **All sessions at a glance**
-- A card for every active session: tokens in context right now, how full the context window is, the trend, number of model calls and subagents
+- A card for every active session: tokens in context right now, how full the context window is (200k or 1M, picked per session), the trend, number of model calls and subagents (and how many are running)
 - Tokens processed and output tokens for today, across all sessions
+- **Pinned sessions** — pin up to 4 sessions to watch them side by side, each updating live with its context, trend, top context eaters and subagents
 
 **Deep dive into one session**
+- **Subagents** — one lane per subagent: what it was asked to do, its own context and tokens, its latest actions (files read, commands run), and whether it is running or done. Nested subagents sit under the one that started them. Open any lane to see that subagent's full breakdown
 - **Session cloud** — every event in the session, sized by tokens
 - **What eats context** — file reads, tool output, replies and more, side by side
 - **Tokens over time** — how the context grew, call by call
@@ -64,7 +66,9 @@ Set these environment variables before starting Claude Code:
 ## How the numbers work
 
 - **Totals** come from the usage Claude Code records for each model call: input (including cache) plus output, with subagents included.
-- **The split by kind** (file reads, tool output, replies…) is an estimate at about 4 characters per token.
+- **The split by kind** (file reads, tool output, replies…) is estimated at about 4 characters per token, then scaled so the parts add up to the measured context.
+- **The context window** is picked per session: 1M when the model has a 1M window or the context has gone past 200k, otherwise 200k. The buttons under "Tokens over time" override it.
+- **Subagents** each have their own transcript; their numbers come from the usage recorded in it. A subagent shows as *done* once Claude Code marks it finished, *running* while its transcript is still changing, and *idle* otherwise.
 - For the exact breakdown of the startup block, run `/context` in Claude Code.
 
 Claude Code's session file format is not a public interface and may change between versions, which can affect the numbers.
@@ -103,7 +107,7 @@ Then delete the `~/.claude/token-map` folder to remove the downloaded program an
 2. Push to `main`.
 3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.2.1` → files appear in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.2.2` → files appear in `dist/`.
 
 ### Repository layout
 
