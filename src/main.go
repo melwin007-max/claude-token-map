@@ -38,7 +38,8 @@ const scanEvery = 1500 * time.Millisecond
 
 var (
 	port   = envInt("TOKEN_MAP_PORT", envInt("PORT", 4321))
-	hours  = envInt("HOURS", 24)
+	hours  = envInt("HOURS", 24)                   // default time filter on the page
+	keep   = envInt("TOKEN_MAP_MAX_DAYS", 30) * 24 // how far back sessions are loaded (Claude Code keeps 30 days by default)
 	home   = mustHome()
 	cfgDir = firstNonEmpty(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude"))
 	base   = filepath.Join(cfgDir, "projects")
@@ -75,6 +76,7 @@ type dayTot struct {
 type use struct {
 	ctx, out int64
 	day      string
+	hour     int64 // unix hour, for the time filter
 }
 type session struct {
 	id, project, file, cwd, branch, title, model, started string
@@ -82,6 +84,7 @@ type session struct {
 	compacts                                              int
 	ids                                                   map[string]use
 	byDay                                                 map[string]*dayTot
+	byHour                                                map[int64]*dayTot
 	spark                                                 []int64
 	subRuns                                               map[string]bool
 	src, entry, host                                      string // src: "" (this computer), "cowork", "extra", "remote", "cloud"
@@ -146,7 +149,7 @@ var (
 )
 
 func newSession(sid, project string) *session {
-	return &session{id: sid, project: project, ids: map[string]use{}, byDay: map[string]*dayTot{}, subRuns: map[string]bool{},
+	return &session{id: sid, project: project, ids: map[string]use{}, byDay: map[string]*dayTot{}, byHour: map[int64]*dayTot{}, subRuns: map[string]bool{},
 		agents: map[string]*agent{}, toolOwner: map[string]string{}, toolInfo: map[string][2]string{}, doneIDs: map[string]bool{}}
 }
 
@@ -210,6 +213,32 @@ func (s *session) add(u use, sign int64) {
 	}
 	d.Proc += sign * (u.ctx + u.out)
 	d.Out += sign * u.out
+	h := s.byHour[u.hour]
+	if h == nil {
+		h = &dayTot{}
+		s.byHour[u.hour] = h
+	}
+	h.Proc += sign * (u.ctx + u.out)
+	h.Out += sign * u.out
+}
+
+// hourOf: the unix hour of a timestamp (now if empty or unreadable).
+func hourOf(ts string) int64 {
+	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		return t.Unix() / 3600
+	}
+	return time.Now().Unix() / 3600
+}
+
+// since sums a session's usage from the given unix hour on.
+func (s *session) since(h0 int64) (d dayTot) {
+	for h, x := range s.byHour {
+		if h >= h0 {
+			d.Proc += x.Proc
+			d.Out += x.Out
+		}
+	}
+	return
 }
 
 func onLine(s *session, o *line, subFile bool, subName string) {
@@ -285,7 +314,7 @@ func onLine(s *session, o *line, subFile bool, subName string) {
 	if o.Type != "assistant" || m.Usage == nil {
 		return
 	}
-	u := use{ctx: m.Usage.In + m.Usage.CC + m.Usage.CR, out: m.Usage.Out, day: localDay(o.Timestamp)}
+	u := use{ctx: m.Usage.In + m.Usage.CC + m.Usage.CR, out: m.Usage.Out, day: localDay(o.Timestamp), hour: hourOf(o.Timestamp)}
 	side := subFile || o.IsSidechain
 	id := firstNonEmpty(m.ID, o.UUID)
 	if id == "" {
@@ -590,7 +619,7 @@ func scan() {
 			rootOf[p] = r
 		}
 	}
-	cutoff := time.Now().Add(-time.Duration(hours) * time.Hour)
+	cutoff := time.Now().Add(-time.Duration(keep) * time.Hour)
 	changed := map[string]bool{}
 	mu.Lock()
 	for _, p := range list {
@@ -680,12 +709,17 @@ type card struct {
 	Host      string  `json:"host"`
 	Remote    bool    `json:"remote"`
 	Today     dayTot  `json:"today"`
+	Win       dayTot  `json:"win"`
 	Spark     []int64 `json:"spark"`
 }
 
-func summary() map[string]any {
+// summary lists the sessions active in the last win hours, with their usage in that window and today.
+func summary(win int) map[string]any {
 	today := localDay("")
-	var tot dayTot
+	now := time.Now()
+	since := now.Add(-time.Duration(win) * time.Hour)
+	h0 := since.Unix() / 3600
+	var tot, wtot dayTot
 	out := []card{}
 	mu.Lock()
 	for _, s := range sessions {
@@ -698,6 +732,12 @@ func summary() map[string]any {
 		}
 		tot.Proc += d.Proc
 		tot.Out += d.Out
+		if s.last < since.UnixMilli() {
+			continue
+		}
+		wd := s.since(h0)
+		wtot.Proc += wd.Proc
+		wtot.Out += wd.Out
 		run := 0
 		for _, a := range s.agents {
 			if agentState(a) == "running" {
@@ -705,14 +745,15 @@ func summary() map[string]any {
 			}
 		}
 		out = append(out, card{s.id, s.project, s.cwd, s.branch, s.title, s.model, s.calls, s.ctx, s.peak, s.compacts,
-			s.last, s.started, len(s.subRuns), run, s.src, s.entry, s.host, s.remote, d, append([]int64{}, s.spark...)})
+			s.last, s.started, len(s.subRuns), run, s.src, s.entry, s.host, s.remote, d, wd, append([]int64{}, s.spark...)})
 	}
 	mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Last > out[j].Last })
 	mu.Lock()
 	nr := len(roots)
 	mu.Unlock()
-	return map[string]any{"now": time.Now().UnixMilli(), "base": base, "roots": nr, "hub": hub.On, "hours": hours, "version": version, "today": tot, "sessions": out}
+	return map[string]any{"now": now.UnixMilli(), "base": base, "roots": nr, "hub": hub.On, "hours": win, "defaultHours": hours, "maxHours": keep,
+		"version": version, "today": tot, "window": wtot, "sessions": out}
 }
 
 // agentState: "done" once Claude Code marks it finished; "running" if its file changed in the last 90 s; else "idle".
@@ -856,7 +897,11 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		w.Write(page)
 	case p == "/api/sessions":
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(summary())
+		win := hours
+		if v, err := strconv.Atoi(r.URL.Query().Get("hours")); err == nil && v > 0 {
+			win = min(v, keep)
+		}
+		json.NewEncoder(w).Encode(summary(win))
 	case p == "/api/whoami":
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"app": "token-map", "pid": os.Getpid(), "port": port, "version": version})
@@ -935,13 +980,13 @@ func serve() {
 	}
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o644)
-	scan()
-	go func() {
+	go func() { // the first scan can take a few seconds with 30 days of sessions; the page fills in as it goes
+		scan()
 		for range time.Tick(scanEvery) {
 			scan()
 		}
 	}()
-	fmt.Printf("Token map %s: watching %s (sessions from the last %dh)\nOpen %s  ·  Ctrl+C to stop\n", version, base, hours, url)
+	fmt.Printf("Token map %s: watching %s (sessions from the last %d days)\nOpen %s  ·  Ctrl+C to stop\n", version, base, keep/24, url)
 	if hub.On {
 		fmt.Printf("Hub mode on: accepting OTLP/JSON usage at http://<this computer>:%d/v1/logs (secret required)\n", port)
 	}
