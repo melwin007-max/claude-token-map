@@ -16,6 +16,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -82,6 +83,20 @@ type session struct {
 	byDay                                                 map[string]*dayTot
 	spark                                                 []int64
 	subRuns                                               map[string]bool
+	agents                                                map[string]*agent
+	toolOwner                                             map[string]string // Agent/Task tool_use id -> agent id that made the call ("" = main)
+	toolInfo                                              map[string][2]string
+	doneIDs                                               map[string]bool
+}
+
+// agent is one subagent run: its own transcript file under <session>/subagents/.
+type agent struct {
+	id, file, typ, desc, model, toolUse, started string
+	depth                                        int
+	calls, ctx, peak, proc, out, last            int64
+	finished, metaDone                           bool
+	ids                                          map[string]use
+	acts                                         []string
 }
 type fileState struct {
 	off     int64
@@ -93,16 +108,17 @@ type fileState struct {
 }
 
 type line struct {
-	Type        string `json:"type"`
-	Subtype     string `json:"subtype"`
-	Cwd         string `json:"cwd"`
-	GitBranch   string `json:"gitBranch"`
-	Timestamp   string `json:"timestamp"`
-	IsSidechain bool   `json:"isSidechain"`
-	IsMeta      bool   `json:"isMeta"`
-	UUID        string `json:"uuid"`
-	AgentID     string `json:"agentId"`
-	Message     *struct {
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
+	Type          string          `json:"type"`
+	Subtype       string          `json:"subtype"`
+	Cwd           string          `json:"cwd"`
+	GitBranch     string          `json:"gitBranch"`
+	Timestamp     string          `json:"timestamp"`
+	IsSidechain   bool            `json:"isSidechain"`
+	IsMeta        bool            `json:"isMeta"`
+	UUID          string          `json:"uuid"`
+	AgentID       string          `json:"agentId"`
+	Message       *struct {
 		ID      string          `json:"id"`
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -125,7 +141,8 @@ var (
 )
 
 func newSession(sid, project string) *session {
-	return &session{id: sid, project: project, ids: map[string]use{}, byDay: map[string]*dayTot{}, subRuns: map[string]bool{}}
+	return &session{id: sid, project: project, ids: map[string]use{}, byDay: map[string]*dayTot{}, subRuns: map[string]bool{},
+		agents: map[string]*agent{}, toolOwner: map[string]string{}, toolInfo: map[string][2]string{}, doneIDs: map[string]bool{}}
 }
 
 func localDay(ts string) string {
@@ -209,6 +226,49 @@ func onLine(s *session, o *line, subFile bool, subName string) {
 	if m == nil {
 		return
 	}
+	aid := agentID(subName, o.AgentID)
+	var a *agent
+	if subFile {
+		a = s.agent(aid)
+		if a.started == "" {
+			a.started = o.Timestamp
+		}
+	}
+	if o.Type == "user" && len(o.ToolUseResult) > 0 && o.ToolUseResult[0] == '{' {
+		var r struct {
+			AgentID string `json:"agentId"`
+			Status  string `json:"status"`
+		}
+		if json.Unmarshal(o.ToolUseResult, &r) == nil && r.AgentID != "" && (r.Status == "" || r.Status == "completed") {
+			s.doneIDs[r.AgentID] = true
+			if x := s.agents[r.AgentID]; x != nil {
+				x.finished = true
+			}
+		}
+	}
+	if o.Type == "assistant" {
+		for _, b := range toolUses(m.Content) {
+			if b.Name == "Agent" || b.Name == "Task" {
+				owner := ""
+				if subFile {
+					owner = aid
+				}
+				s.toolOwner[b.ID] = owner
+				var in struct {
+					D string `json:"description"`
+					T string `json:"subagent_type"`
+				}
+				json.Unmarshal(b.Input, &in)
+				s.toolInfo[b.ID] = [2]string{in.D, in.T}
+			}
+			if a != nil {
+				a.acts = append(a.acts, actLabel(b.Name, b.Input))
+				if len(a.acts) > 6 {
+					a.acts = a.acts[1:]
+				}
+			}
+		}
+	}
 	if o.Type == "user" && s.title == "" && !subFile && !o.IsSidechain && !o.IsMeta {
 		if t := firstText(m.Content); t != "" && !strings.HasPrefix(strings.TrimSpace(t), "<") {
 			s.title = clip(t, 70)
@@ -236,6 +296,25 @@ func onLine(s *session, o *line, subFile bool, subName string) {
 	s.add(u, 1)
 	if side {
 		s.subRuns[firstNonEmpty(firstNonEmpty(subName, o.AgentID), "sidechain")] = true
+		if a != nil {
+			pa, had := a.ids[id]
+			if had {
+				a.proc -= pa.ctx + pa.out
+				a.out -= pa.out
+			} else {
+				a.calls++
+			}
+			a.ids[id] = u
+			a.proc += u.ctx + u.out
+			a.out += u.out
+			a.ctx = u.ctx + u.out
+			if a.ctx > a.peak {
+				a.peak = a.ctx
+			}
+			if m.Model != "" && m.Model != "<synthetic>" {
+				a.model = m.Model
+			}
+		}
 		return
 	}
 	if m.Model != "" && m.Model != "<synthetic>" {
@@ -254,6 +333,105 @@ func onLine(s *session, o *line, subFile bool, subName string) {
 	s.ctx = total
 	if total > s.peak {
 		s.peak = total
+	}
+}
+
+func agentID(subName, fallback string) string {
+	n := strings.TrimSuffix(strings.TrimPrefix(subName, "agent-"), ".jsonl")
+	return firstNonEmpty(n, fallback)
+}
+
+func (s *session) agent(id string) *agent {
+	a := s.agents[id]
+	if a == nil {
+		a = &agent{id: id, ids: map[string]use{}, finished: s.doneIDs[id]}
+		s.agents[id] = a
+	}
+	return a
+}
+
+type toolUse struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+func toolUses(raw json.RawMessage) []toolUse {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil
+	}
+	var bs []toolUse
+	if json.Unmarshal(raw, &bs) != nil {
+		return nil
+	}
+	out := bs[:0]
+	for _, b := range bs {
+		if b.Type == "tool_use" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// actLabel is a short, human label for one tool call ("Read main.go", "Bash: go test ./...").
+func actLabel(name string, raw json.RawMessage) string {
+	var in map[string]any
+	json.Unmarshal(raw, &in)
+	str := func(k string) string { v, _ := in[k].(string); return v }
+	base := func(p string) string {
+		p = strings.ReplaceAll(p, "\\", "/")
+		if i := strings.LastIndex(p, "/"); i >= 0 {
+			return p[i+1:]
+		}
+		return p
+	}
+	switch name {
+	case "Read", "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return name + " " + base(firstNonEmpty(str("file_path"), str("notebook_path")))
+	case "Bash":
+		return "Bash: " + clip(str("command"), 48)
+	case "Grep", "Glob":
+		return name + " " + clip(str("pattern"), 40)
+	case "WebFetch":
+		return "Fetch " + clip(str("url"), 48)
+	case "WebSearch":
+		return "Search " + clip(str("query"), 44)
+	case "Agent", "Task":
+		return "Subagent: " + clip(str("description"), 44)
+	case "Skill":
+		return "Skill " + firstNonEmpty(str("skill"), str("command"))
+	}
+	return strings.ReplaceAll(strings.TrimPrefix(name, "mcp__"), "__", " ")
+}
+
+// readMeta loads agent-<id>.meta.json (type, description, parent call, depth, finished) when it exists.
+func readMeta(a *agent) {
+	if a.file == "" || (a.metaDone && a.finished) {
+		return
+	}
+	b, err := os.ReadFile(strings.TrimSuffix(a.file, ".jsonl") + ".meta.json")
+	if err != nil {
+		return
+	}
+	var m struct {
+		Type     string `json:"agentType"`
+		Desc     string `json:"description"`
+		ToolUse  string `json:"toolUseId"`
+		Depth    int    `json:"spawnDepth"`
+		Model    string `json:"model"`
+		Finished bool   `json:"finished"`
+	}
+	if json.Unmarshal(b, &m) != nil {
+		return
+	}
+	a.metaDone = true
+	a.typ, a.desc, a.toolUse, a.depth = firstNonEmpty(m.Type, a.typ), firstNonEmpty(m.Desc, a.desc), firstNonEmpty(m.ToolUse, a.toolUse), m.Depth
+	if a.model == "" {
+		a.model = m.Model
+	}
+	if m.Finished {
+		a.finished = true
 	}
 }
 
@@ -363,13 +541,26 @@ func scan() {
 			}
 		}
 		s := sessions[f.sid]
+		ms := st.ModTime().UnixMilli()
 		if !f.sub {
 			s.file = p
 		}
-		if ms := st.ModTime().UnixMilli(); ms > s.last {
+		if ms > s.last {
 			s.last = ms
 		}
-		if readNew(p, f, st.Size()) {
+		grew := readNew(p, f, st.Size())
+		s = sessions[f.sid] // readNew may have reset the session
+		if f.sub {
+			a := s.agent(agentID(f.subName, ""))
+			a.file = p
+			if ms > a.last {
+				a.last = ms
+			}
+			if grew || !a.metaDone {
+				readMeta(a)
+			}
+		}
+		if grew {
 			changed[f.sid] = true
 		}
 	}
@@ -408,6 +599,7 @@ type card struct {
 	Last      int64   `json:"last"`
 	Started   string  `json:"started"`
 	Subagents int     `json:"subagents"`
+	Running   int     `json:"agentsRunning"`
 	Today     dayTot  `json:"today"`
 	Spark     []int64 `json:"spark"`
 }
@@ -427,12 +619,120 @@ func summary() map[string]any {
 		}
 		tot.Proc += d.Proc
 		tot.Out += d.Out
+		run := 0
+		for _, a := range s.agents {
+			if agentState(a) == "running" {
+				run++
+			}
+		}
 		out = append(out, card{s.id, s.project, s.cwd, s.branch, s.title, s.model, s.calls, s.ctx, s.peak, s.compacts,
-			s.last, s.started, len(s.subRuns), d, append([]int64{}, s.spark...)})
+			s.last, s.started, len(s.subRuns), run, d, append([]int64{}, s.spark...)})
 	}
 	mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Last > out[j].Last })
 	return map[string]any{"now": time.Now().UnixMilli(), "base": base, "hours": hours, "version": version, "today": tot, "sessions": out}
+}
+
+// agentState: "done" once Claude Code marks it finished; "running" if its file changed in the last 90 s; else "idle".
+func agentState(a *agent) string {
+	if a.finished {
+		return "done"
+	}
+	if time.Now().UnixMilli()-a.last < 90_000 {
+		return "running"
+	}
+	return "idle"
+}
+
+type agentCard struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Desc     string   `json:"desc"`
+	Model    string   `json:"model"`
+	Parent   string   `json:"parent"`
+	Depth    int      `json:"depth"`
+	State    string   `json:"state"`
+	Calls    int64    `json:"calls"`
+	Ctx      int64    `json:"ctx"`
+	Peak     int64    `json:"peak"`
+	Proc     int64    `json:"proc"`
+	Out      int64    `json:"out"`
+	Started  string   `json:"started"`
+	Last     int64    `json:"last"`
+	Activity []string `json:"activity"`
+}
+
+// agentList returns a session's subagents, parents before children, oldest first.
+func agentList(s *session) []agentCard {
+	out := []agentCard{}
+	for _, a := range s.agents {
+		if a.file == "" {
+			continue
+		}
+		info := s.toolInfo[a.toolUse]
+		parent := s.toolOwner[a.toolUse]
+		depth := a.depth
+		if depth == 0 {
+			depth = 1
+			for p, n := parent, 0; p != "" && n < 8; n++ {
+				depth++
+				if pa := s.agents[p]; pa != nil {
+					p = s.toolOwner[pa.toolUse]
+				} else {
+					break
+				}
+			}
+		}
+		out = append(out, agentCard{a.id, firstNonEmpty(a.typ, info[1]), firstNonEmpty(a.desc, info[0]), a.model, parent, depth, agentState(a),
+			a.calls, a.ctx, a.peak, a.proc, a.out, a.started, a.last, append([]string{}, a.acts...)})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Started < out[j].Started })
+	// put each child right after its parent
+	byParent := map[string][]agentCard{}
+	for _, c := range out {
+		byParent[c.Parent] = append(byParent[c.Parent], c)
+	}
+	known := map[string]bool{}
+	for _, c := range out {
+		known[c.ID] = true
+	}
+	var tree []agentCard
+	var add func(p string)
+	add = func(p string) {
+		for _, c := range byParent[p] {
+			tree = append(tree, c)
+			add(c.ID)
+		}
+	}
+	add("")
+	for p, cs := range byParent { // parents we never saw: keep the children anyway
+		if p != "" && !known[p] {
+			tree = append(tree, cs...)
+		}
+	}
+	return tree
+}
+
+// serveFrom sends the complete lines of file from byte offset `from` on, with the next offset in X-Next.
+func serveFrom(w http.ResponseWriter, file string, from int64) {
+	fh, err := os.Open(file)
+	if err != nil {
+		http.Error(w, "Gone", http.StatusNotFound)
+		return
+	}
+	defer fh.Close()
+	st, _ := fh.Stat()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if from < 0 || from > st.Size() {
+		w.Header().Set("X-Next", "0")
+		w.Header().Set("X-Reset", "1")
+		return
+	}
+	buf := make([]byte, st.Size()-from)
+	n, _ := fh.ReadAt(buf, from)
+	cut := bytes.LastIndexByte(buf[:n], '\n') + 1
+	w.Header().Set("X-Next", strconv.FormatInt(from+int64(cut), 10))
+	w.Write(buf[:cut])
 }
 
 func broadcast(b []byte) {
@@ -465,37 +765,40 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/sessions":
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(summary())
+	case p == "/api/whoami":
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"app": "token-map", "pid": os.Getpid(), "port": port, "version": version})
 	case strings.HasPrefix(p, "/api/session/"):
+		// /api/session/<id>?from=N            the main transcript, from byte N
+		// /api/session/<id>/agents            the session's subagents
+		// /api/session/<id>/agent/<aid>?from=N  one subagent's transcript, from byte N
+		parts := strings.Split(strings.TrimPrefix(p, "/api/session/"), "/")
+		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 		mu.Lock()
-		s := sessions[strings.TrimPrefix(p, "/api/session/")]
-		file := ""
-		if s != nil {
-			file = s.file
-		}
-		mu.Unlock()
-		if file == "" {
+		s := sessions[parts[0]]
+		if s == nil || s.file == "" {
+			mu.Unlock()
 			http.Error(w, "Unknown session", http.StatusNotFound)
 			return
 		}
-		from, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
-		fh, err := os.Open(file)
-		if err != nil {
-			http.Error(w, "Gone", http.StatusNotFound)
-			return
+		switch {
+		case len(parts) == 1:
+			file := s.file
+			mu.Unlock()
+			serveFrom(w, file, from)
+		case len(parts) == 2 && parts[1] == "agents":
+			list := agentList(s)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"agents": list})
+		case len(parts) == 3 && parts[1] == "agent" && s.agents[parts[2]] != nil && s.agents[parts[2]].file != "":
+			file := s.agents[parts[2]].file
+			mu.Unlock()
+			serveFrom(w, file, from)
+		default:
+			mu.Unlock()
+			http.NotFound(w, r)
 		}
-		defer fh.Close()
-		st, _ := fh.Stat()
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		if from < 0 || from > st.Size() {
-			w.Header().Set("X-Next", "0")
-			w.Header().Set("X-Reset", "1")
-			return
-		}
-		buf := make([]byte, st.Size()-from)
-		n, _ := fh.ReadAt(buf, from)
-		cut := bytes.LastIndexByte(buf[:n], '\n') + 1
-		w.Header().Set("X-Next", strconv.FormatInt(from+int64(cut), 10))
-		w.Write(buf[:cut])
 	case p == "/events":
 		fl, ok := w.(http.Flusher)
 		if !ok {
@@ -532,8 +835,13 @@ func serve() {
 	if _, err := os.Stat(base); err != nil {
 		fmt.Printf("Note: %s does not exist yet. Start a Claude Code session, or set CLAUDE_CONFIG_DIR.\n", base)
 	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		fmt.Println("Could not start:", err, "(another watcher may already be running)")
+		return
+	}
 	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "watcher.pid"), []byte(strconv.Itoa(os.Getpid())), 0o644)
+	os.WriteFile(pidFile(), []byte(strconv.Itoa(os.Getpid())), 0o644)
 	scan()
 	go func() {
 		for range time.Tick(scanEvery) {
@@ -541,7 +849,7 @@ func serve() {
 		}
 	}()
 	fmt.Printf("Token map %s: watching %s (sessions from the last %dh)\nOpen %s  ·  Ctrl+C to stop\n", version, base, hours, url)
-	if err := http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", port), http.HandlerFunc(handler)); err != nil {
+	if err := http.Serve(ln, http.HandlerFunc(handler)); err != nil {
 		fmt.Println("Could not start:", err, "(another watcher may already be running)")
 	}
 }
@@ -571,21 +879,51 @@ func ping() string {
 	return *v.Version
 }
 
-func stop() bool {
-	b, err := os.ReadFile(filepath.Join(dir, "watcher.pid"))
+func pidFile() string { return filepath.Join(dir, fmt.Sprintf("watcher-%d.pid", port)) }
+
+// whoami asks the watcher on our port for its process id. 0 if nothing (or something else) answers.
+func whoami() int {
+	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/api/whoami", port), nil)
+	req.Host = "localhost"
+	cl := http.Client{Timeout: 700 * time.Millisecond}
+	res, err := cl.Do(req)
 	if err != nil {
-		return false
+		return 0
 	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-	os.Remove(filepath.Join(dir, "watcher.pid"))
+	defer res.Body.Close()
+	var v struct {
+		App string `json:"app"`
+		Pid int    `json:"pid"`
+	}
+	if json.NewDecoder(res.Body).Decode(&v) != nil || v.App != "token-map" {
+		return 0
+	}
+	return v.Pid
+}
+
+// stop ends the watcher on this port. It only kills a process that has just told us, on this port,
+// that it is the token map; a stale PID file can never make it kill something else.
+func stop() bool {
+	defer os.Remove(pidFile())
+	pid := whoami()
+	if pid <= 0 && ping() != "" {
+		// a watcher from before v0.2.2 (no /api/whoami) answers on this port: use its PID file
+		if b, err := os.ReadFile(filepath.Join(dir, "watcher.pid")); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			os.Remove(filepath.Join(dir, "watcher.pid"))
+		}
+	}
 	if pid <= 0 {
 		return false
 	}
 	p, err := os.FindProcess(pid)
-	if err != nil {
+	if err != nil || p.Kill() != nil {
 		return false
 	}
-	return p.Kill() == nil
+	for i := 0; i < 20 && ping() != ""; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func start() bool {
