@@ -25,7 +25,7 @@ Run it from Claude Code in a terminal or VS Code on your computer — not from t
 | `/token-map hub on` | Collect usage from your other computers here (prints the `connect` line for them) |
 | `/token-map connect <address> <secret>` / `disconnect` | Send this computer's usage to a hub, or stop |
 
-Settings: `TOKEN_MAP_PORT` (default 4321), `HOURS` (default 24), `CLAUDE_CONFIG_DIR` (default `~/.claude`).
+Settings: `TOKEN_MAP_PORT` (default 4321), `HOURS` (time filter the page starts with, default 24), `TOKEN_MAP_MAX_DAYS` (default 30), `CLAUDE_CONFIG_DIR` (default `~/.claude`).
 Log: `~/.claude/token-map/watcher.log`
 
 Full documentation: https://github.com/melwin007-max/claude-token-map
