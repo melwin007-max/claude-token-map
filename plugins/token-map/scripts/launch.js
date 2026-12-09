@@ -11,7 +11,7 @@ const { spawn, exec } = require('child_process');
 const PORT = +process.env.TOKEN_MAP_PORT || 4321;
 const URL = `http://localhost:${PORT}`;
 const DIR = path.join(os.homedir(), '.claude', 'token-map');
-const PID = path.join(DIR, 'watcher.pid'), LOG = path.join(DIR, 'watcher.log');
+const PID = path.join(DIR, `watcher-${PORT}.pid`), LOG = path.join(DIR, 'watcher.log');
 const args = process.argv.slice(2).join(' ').trim().toLowerCase();
 const hook = args.includes('--hook');
 
@@ -21,6 +21,13 @@ const ping = () => new Promise(ok => {
   });
   r.on('error', () => ok(false)); r.on('timeout', () => { r.destroy(); ok(false); });
 });
+// whoami: the PID the watcher on our port reports for itself (0 if nothing, or something else, answers)
+const whoami = () => new Promise(ok => {
+  const r = http.get({ host: '127.0.0.1', port: PORT, path: '/api/whoami', headers: { Host: 'localhost' }, timeout: 600 }, res => {
+    let d = ''; res.on('data', c => d += c); res.on('end', () => { try { const j = JSON.parse(d); ok(j.app === 'token-map' ? +j.pid || 0 : 0); } catch { ok(0); } });
+  });
+  r.on('error', () => ok(0)); r.on('timeout', () => { r.destroy(); ok(0); });
+});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function start() {
@@ -29,7 +36,6 @@ function start() {
   const child = spawn(process.execPath, [path.join(__dirname, 'token-watcher.js')], {
     detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, PORT: String(PORT) }
   });
-  fs.writeFileSync(PID, String(child.pid));
   child.unref();
 }
 
@@ -38,11 +44,15 @@ function open() {
   exec(cmd, () => {});
 }
 
-function stop() {
-  let pid; try { pid = +fs.readFileSync(PID, 'utf8'); } catch { }
-  if (!pid) return console.log('Token map is not running.');
-  try { process.kill(pid); console.log('Token map stopped.'); } catch { console.log('Token map was not running.'); }
+// Only kills a process that has just said, on this port, that it is the token map.
+async function stop() {
+  let pid = await whoami();
+  if (!pid && await ping()) { try { pid = +fs.readFileSync(path.join(DIR, 'watcher.pid'), 'utf8'); fs.unlinkSync(path.join(DIR, 'watcher.pid')); } catch { } } // pre-0.2.2 watcher
   try { fs.unlinkSync(PID); } catch { }
+  if (!pid) return console.log('Token map was not running.');
+  try { process.kill(pid); } catch { return console.log('Token map was not running.'); }
+  for (let i = 0; i < 20 && await ping(); i++) await sleep(100);
+  console.log('Token map stopped.');
 }
 
 (async () => {
