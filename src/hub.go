@@ -239,7 +239,7 @@ func onRemoteCall(sid string, a attrs, ts int64) bool {
 		}
 	}
 	ctx := a.n("input_tokens") + a.n("cache_read_tokens") + a.n("cache_creation_tokens")
-	u := use{ctx: ctx, out: a.n("output_tokens"), day: time.UnixMilli(ts).Local().Format("2006-01-02")}
+	u := use{ctx: ctx, out: a.n("output_tokens"), day: time.UnixMilli(ts).Local().Format("2006-01-02"), hour: ts / 3600000}
 	aid := a.s("agent_id")
 	key := firstNonEmpty(a.s("request_id"), a.s("client_request_id"))
 	if key == "" {
