@@ -43,7 +43,7 @@ var (
 	cfgDir = firstNonEmpty(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude"))
 	base   = filepath.Join(cfgDir, "projects")
 	dir    = filepath.Join(home, ".claude", "token-map")
-	url    = fmt.Sprintf("http://localhost:%d", port)
+	url    = fmt.Sprintf("http://127.0.0.1:%d", port) // not "localhost": on Windows that often means IPv6 [::1] first
 )
 
 func envInt(k string, d int) int {
@@ -944,6 +944,13 @@ func serve() {
 	fmt.Printf("Token map %s: watching %s (sessions from the last %dh)\nOpen %s  ·  Ctrl+C to stop\n", version, base, hours, url)
 	if hub.On {
 		fmt.Printf("Hub mode on: accepting OTLP/JSON usage at http://<this computer>:%d/v1/logs (secret required)\n", port)
+	}
+	if os.Getenv("TOKEN_MAP_BIND") == "" { // also answer on IPv6 loopback, so http://localhost works where it means [::1]
+		if ln6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", port)); err == nil {
+			go http.Serve(ln6, http.HandlerFunc(handler))
+		} else if !strings.Contains(err.Error(), "address family") && !strings.Contains(err.Error(), "cannot assign") {
+			fmt.Printf("Note: another program is using [::1]:%d, so http://localhost:%d may not reach the token map. Use %s\n", port, port, url)
+		}
 	}
 	if err := http.Serve(ln, http.HandlerFunc(handler)); err != nil {
 		fmt.Println("Could not start:", err, "(another watcher may already be running)")
