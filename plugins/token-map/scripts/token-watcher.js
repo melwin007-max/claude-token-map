@@ -7,7 +7,9 @@
 const fs = require('fs'), path = require('path'), http = require('http'), os = require('os');
 
 const PORT = +process.env.PORT || 4321;
-const HOURS = +process.env.HOURS || 24;              // only sessions touched in this many hours
+const HOURS = +process.env.HOURS || 24;              // default time filter on the page
+const KEEP = (+process.env.TOKEN_MAP_MAX_DAYS || 30) * 24; // how far back sessions are loaded (Claude Code keeps 30 days by default)
+const hourOf = ts => { const t = ts ? Date.parse(ts) : NaN; return Math.floor((isNaN(t) ? Date.now() : t) / 3600e3); };
 const BASE = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 // Extra places with Claude Code session files: the desktop app's Cowork sessions and TOKEN_MAP_EXTRA_DIRS.
 function coworkBases() {
@@ -40,7 +42,7 @@ const clip = (s, n = 70) => { s = String(s).replace(/<[^>]+>/g, ' ').replace(/\s
 
 function newSession(sid, project) {
   return { id: sid, project, file: null, cwd: '', branch: '', title: '', model: '', calls: 0, ctx: 0, peak: 0,
-    compacts: 0, last: 0, started: '', ids: new Map(), byDay: {}, spark: [], subRuns: new Set(),
+    compacts: 0, last: 0, started: '', ids: new Map(), byDay: {}, byHour: new Map(), spark: [], subRuns: new Set(),
     agents: new Map(), toolOwner: new Map(), toolInfo: new Map(), doneIds: new Set() };
 }
 const agentId = (subName, fb) => (subName || '').replace(/^agent-/, '').replace(/\.jsonl$/, '') || fb || '';
@@ -86,7 +88,9 @@ function agentList(s) {
   return tree;
 }
 
-function addUsage(s, key, ctx, out, day, sign) {
+function addUsage(s, key, ctx, out, day, sign, hour) {
+  let h = s.byHour.get(hour); if (!h) s.byHour.set(hour, h = { proc: 0, out: 0 });
+  h.proc += sign * (ctx + out); h.out += sign * out;
   const d = s.byDay[day] || (s.byDay[day] = { proc: 0, out: 0 });
   d.proc += sign * (ctx + out); d.out += sign * out;
 }
@@ -116,10 +120,10 @@ function onLine(s, o, isSubFile, subName) {
   if (o.type !== 'assistant' || !m.usage) return;
   const u = m.usage, ctx = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), out = u.output_tokens || 0;
   const side = isSubFile || o.isSidechain, key = (side ? 'sub:' + (subName || '') + ':' : '') + (m.id || o.uuid || Math.random());
-  const day = localDay(o.timestamp), prev = s.ids.get(key);
-  if (prev) addUsage(s, key, prev.ctx, prev.out, prev.day, -1);
-  s.ids.set(key, { ctx, out, day });
-  addUsage(s, key, ctx, out, day, 1);
+  const day = localDay(o.timestamp), hour = hourOf(o.timestamp), prev = s.ids.get(key);
+  if (prev) addUsage(s, key, prev.ctx, prev.out, prev.day, -1, prev.hour);
+  s.ids.set(key, { ctx, out, day, hour });
+  addUsage(s, key, ctx, out, day, 1, hour);
   if (side) {
     s.subRuns.add(subName || o.agentId || 'sidechain');
     if (a) {
@@ -177,7 +181,7 @@ function readNew(p, f, st) {
 }
 
 function scan() {
-  const list = [], changed = new Set(), cutoff = Date.now() - HOURS * 3600e3;
+  const list = [], changed = new Set(), cutoff = Date.now() - KEEP * 3600e3;
   if (Date.now() - rootsAt > 30e3) { roots = findRoots(); rootsAt = Date.now(); }
   const rootOf = new Map();
   for (const r of roots) { const n = list.length; walk(r.dir, 0, list); for (const p of list.slice(n)) rootOf.set(p, r); }
@@ -203,20 +207,25 @@ function scan() {
   if (changed.size) broadcast({ changed: [...changed] });
 }
 
-function summary() {
-  const today = localDay(), out = [];
-  let proc = 0, outTok = 0;
+// summary lists the sessions active in the last win hours, with their usage in that window and today.
+function summary(win) {
+  const today = localDay(), out = [], since = Date.now() - win * 3600e3, h0 = Math.floor(since / 3600e3);
+  let proc = 0, outTok = 0, wproc = 0, wout = 0;
   for (const s of sess.values()) {
     if (!s.file) continue;
     const d = s.byDay[today] || { proc: 0, out: 0 }; proc += d.proc; outTok += d.out;
+    if (s.last < since) continue;
+    const w = { proc: 0, out: 0 }; for (const [h, x] of s.byHour) if (h >= h0) { w.proc += x.proc; w.out += x.out; }
+    wproc += w.proc; wout += w.out;
     out.push({ id: s.id, project: s.project, cwd: s.cwd, branch: s.branch, title: s.title, model: s.model, calls: s.calls,
       ctx: s.ctx, peak: s.peak, compacts: s.compacts, last: s.last, started: s.started, subagents: s.subRuns.size,
       source: s.src || '', entry: s.entry || '', host: '', remote: false,
       agentsRunning: [...s.agents.values()].filter(a => a.file && agentState(a) === 'running').length,
-      today: d, spark: s.spark });
+      today: d, win: w, spark: s.spark });
   }
   out.sort((a, b) => b.last - a.last);
-  return { now: Date.now(), base: BASE, roots: roots.length, hub: false, hours: HOURS, today: { proc, out: outTok }, sessions: out };
+  return { now: Date.now(), base: BASE, roots: roots.length, hub: false, hours: win, defaultHours: HOURS, maxHours: KEEP,
+    today: { proc, out: outTok }, window: { proc: wproc, out: wout }, sessions: out };
 }
 
 function broadcast(obj) { const msg = 'data: ' + JSON.stringify(obj) + '\n\n'; for (const r of clients) r.write(msg); }
@@ -232,7 +241,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/') {
     fs.readFile(PAGE, (e, b) => e ? send(res, 500, 'text/plain', 'token-map.html must sit next to token-watcher.js') : send(res, 200, 'text/html; charset=utf-8', b));
   } else if (url.pathname === '/api/sessions') {
-    send(res, 200, 'application/json', JSON.stringify(summary()));
+    const h = +url.searchParams.get('hours');
+    send(res, 200, 'application/json', JSON.stringify(summary(h > 0 ? Math.min(h, KEEP) : HOURS)));
   } else if (url.pathname === '/api/whoami') {
     send(res, 200, 'application/json', JSON.stringify({ app: 'token-map', pid: process.pid, port: PORT, version: 'node' }));
   } else if (url.pathname.startsWith('/api/session/')) {
@@ -266,6 +276,6 @@ const server6 = http.createServer(server.listeners('request')[0]); server6.on('e
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use; another watcher is probably running.` : e.message); process.exit(0); });
 server.listen(PORT, '127.0.0.1', () => {
   try { const d = path.join(os.homedir(), '.claude', 'token-map'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `watcher-${PORT}.pid`), String(process.pid)); } catch { }
-  console.log(`Token watcher: watching ${BASE} (sessions from the last ${HOURS}h)`);
+  console.log(`Token watcher: watching ${BASE} (sessions from the last ${KEEP / 24} days)`);
   console.log(`Open http://127.0.0.1:${PORT}   ·   Ctrl+C to stop`);
 });
