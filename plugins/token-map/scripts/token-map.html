@@ -61,6 +61,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 .lane-c .acts span:last-child{color:var(--ink)}
 .badge{font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--bg)}.badge.running{color:var(--prompt)}
 .lane-c button{min-height:36px;height:36px;padding:0 12px;font-size:13px;align-self:start}
+.range{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:14px}.range button{min-height:36px;height:36px;padding:0 12px;font-size:14px;border-width:1px}
 .chip{font-weight:600;color:var(--ink)}.chip.remote{color:var(--reply)}
 .crumb{all:unset;cursor:pointer;color:var(--reply);font-weight:600;text-decoration:underline}
 </style>
@@ -68,6 +69,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
   <span class="conn" id="conn"><i></i><span id="connmsg">Connecting to the watcher…</span></span>
   <h1 id="livetitle" style="margin-top:10px">Live sessions</h1>
   <p class="mute" id="idlenote" style="margin:8px 0 0" hidden></p>
+  <div class="range" id="range" role="group" aria-label="Time range"></div>
   <div class="kpis" id="livekpis" style="margin-top:16px"></div>
   <div class="banner" id="banner" hidden></div>
   <div class="cards" id="cards"></div>
@@ -102,13 +104,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 @keyframes fly{from{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}50%{opacity:1}to{transform:none}}
 #cloudsvg line.nw{stroke-dasharray:var(--len);animation:draw .9s ease-out both}
 @keyframes draw{from{stroke-dashoffset:var(--len)}to{stroke-dashoffset:0}}
-#cloudsvg .core{transform-box:fill-box;transform-origin:center;animation:breathe 4.5s ease-in-out infinite}
-#cloudsvg .live .core{animation-duration:1.8s}
-@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
-#cloudsvg .ripple{transform-box:fill-box;transform-origin:center;animation:ripple 2.4s ease-out infinite;opacity:0}
-@keyframes ripple{from{transform:scale(1);opacity:.35}to{transform:scale(1.9);opacity:0}}
-#cloudsvg .ring{transform-box:fill-box;transform-origin:center;animation:spin 6s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
+#cloudsvg #heart{cursor:default}
 .bars{display:grid;gap:10px}.bar{display:grid;grid-template-columns:9.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px}
 .bar .tr{height:14px;background:var(--card);border-radius:3px}.bar .fl{height:100%;border-radius:3px}.bar .num{text-align:right}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:0}
@@ -271,36 +267,60 @@ function drawCloud(){
   S.ev.forEach((e,i)=>{const ci=cats.indexOf(e.cat),a=-Math.PI/2+ci*span+gap/2+rnd(i+1)*(span-gap),r=R0+(e.turn/mt)*(R1-R0)*(.82+rnd(i+7)*.18);
     const x=cx+Math.cos(a)*r,y=cy+Math.sin(a)*r,s=Math.max(2.5,Math.sqrt(e.tok)*k);cloudPos.push([x,y,e.cat]);
     const nw=!still&&i>=cloudSeen,dl=intro?Math.min(1400,(i-first<0?0:i-first)*6):0;
-    lines+=`<line class="${nw?'nw':''}" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${e.cat})" stroke-opacity=".16"${nw?` style="--len:${Math.hypot(x-cx,y-cy).toFixed(0)};animation-delay:${dl}ms"`:''}/>`;
+    lines+=`<line data-i="${i}" class="${nw?'nw':''}" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--${e.cat})" stroke-opacity=".16"${nw?` style="--len:${Math.hypot(x-cx,y-cy).toFixed(0)};animation-delay:${dl}ms"`:''}/>`;
     const c=`<circle data-i="${i}" class="dot${nw?' nw':''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${s.toFixed(1)}" fill="var(--${e.cat})" fill-opacity=".85" stroke="var(--bg)" stroke-width="1"${nw?` style="--dx:${(cx-x).toFixed(0)}px;--dy:${(cy-y).toFixed(0)}px;animation-delay:${dl}ms"`:''}/>`;
     if(still||i<first){dots+=c;return}
     const d=6+rnd(i+3)*6,ph=(t+rnd(i+5)*d)%d; // the phase follows the clock, so redrawing doesn't make dots jump
     dots+=`<g class="fl" style="--d:${d.toFixed(1)}s;--fx:${((rnd(i+11)-.5)*6).toFixed(1)}px;--fy:${((rnd(i+13)-.5)*6).toFixed(1)}px;animation-delay:-${ph.toFixed(2)}s">${c}</g>`});
+  if(!wait&&!intro&&n>cloudSeen&&!still)kickAt=performance.now(); // new events: the heart skips an extra beat
   if(!wait)cloudSeen=n;
   cats.forEach((c,ci)=>{const a=-Math.PI/2+ci*span+span/2,x=cx+Math.cos(a)*(R1+14),y=cy+Math.sin(a)*(R1+14),an=Math.abs(Math.cos(a))<.25?'middle':Math.cos(a)>0?'start':'end';
     labs+=`<text x="${x.toFixed(1)}" y="${(y+4).toFixed(1)}" text-anchor="${an}" font-size="13" font-weight="600" fill="var(--ink)">${C[c][narrow?1:0]}</text>`});
-  const live=isLive()&&!still;
-  const core=`<g class="${live?'live':''}">${live?`<circle class="ripple" cx="${cx}" cy="${cy}" r="${cr}" fill="none" stroke="var(--prompt)" stroke-width="2"/><circle class="ring" cx="${cx}" cy="${cy}" r="${cr+7}" fill="none" stroke="var(--prompt)" stroke-width="2" stroke-dasharray="3 9" stroke-linecap="round"/>`:''}
-    <g class="core"><circle cx="${cx}" cy="${cy}" r="${cr}" fill="var(--sys)"/><text x="${cx}" y="${cy+5}" text-anchor="middle" font-size="14" font-weight="800" fill="var(--bg)">Claude</text></g></g>`;
+  // the core: a plain orange circle that beats; its size follows the startup block, a little smaller than the old centre
+  const hs=cr*1.5,tip=`Claude · ${fmt(S.total)} tokens in context`;
+  const core=`<defs><radialGradient id="hg" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#ffc27a"/><stop offset=".55" stop-color="#f97316"/><stop offset="1" stop-color="#c2410c"/></radialGradient>
+    <filter id="hglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"/></filter></defs>
+    <g id="heartwrap" data-cx="${cx}" data-cy="${cy}" data-s="${hs}"><path id="heartglow" d="${HEART}" fill="#f97316" opacity=".3" filter="url(#hglow)" transform="translate(${cx},${cy}) scale(${hs})"/>
+    <path id="heart" d="${HEART}" fill="url(#hg)" stroke="var(--bg)" stroke-width="${(1.5/hs).toFixed(4)}" transform="translate(${cx},${cy}) scale(${hs})"><title>${esc(tip)}</title></path></g>`;
   cloud.innerHTML=lines+`<g id="sparks"></g>`+dots+core+labs;
 }
-// sparks: tokens travelling from an event into Claude (what goes into the context). Often while live, rarely when idle.
-let sparkAt=0;
-function sparkTick(){
-  const now=performance.now();requestAnimationFrame(sparkTick);
-  if(calm.matches||document.hidden||!cloudPos.length||!cloudC||document.getElementById('cloud-sec').hidden)return;
-  const live=isLive();if(now-sparkAt<(live?420:2600))return;sparkAt=now;
-  const g=document.getElementById('sparks');if(!g||g.childElementCount>24)return;
-  const n=cloudPos.length,i=n-1-Math.floor(Math.pow(Math.random(),2)*Math.min(n,60)),[x,y,cat]=cloudPos[i],[cx,cy,cr]=cloudC;
-  const d=Math.hypot(x-cx,y-cy)||1,ex=cx+(x-cx)/d*cr,ey=cy+(y-cy)/d*cr,dur=(0.7+d/400).toFixed(2);
-  const ns='http://www.w3.org/2000/svg',c=document.createElementNS(ns,'circle');
-  c.setAttribute('r',live?2.6:2);c.setAttribute('fill',`var(--${cat})`);c.setAttribute('cx',x);c.setAttribute('cy',y);
-  for(const [attr,from,to] of [['cx',x,ex],['cy',y,ey],['opacity',live?1:.6,0]]){const a=document.createElementNS(ns,'animate');
-    a.setAttribute('attributeName',attr);a.setAttribute('from',from);a.setAttribute('to',to);a.setAttribute('dur',dur+'s');a.setAttribute('begin','indefinite');a.setAttribute('fill','freeze');
-    if(attr!=='opacity'){a.setAttribute('calcMode','spline');a.setAttribute('keyTimes','0;1');a.setAttribute('keySplines','.5 0 .7 1')}c.appendChild(a)}
-  g.appendChild(c);c.querySelectorAll('animate').forEach(a=>a.beginElement());setTimeout(()=>c.remove(),dur*1000+50);
+// --- the core: one heartbeat drives the motion. Calm when idle, faster while the session works, an extra beat on new events.
+// Each beat pumps pulses out along the lines; a dot flashes when its pulse arrives.
+const HEART='M-.5,0a.5,.5 0 1,0 1,0a.5,.5 0 1,0 -1,0Z'; // a plain circle, 1 unit across
+let kickAt=-1e9,beatT=0,beatN=-1,lastNow=0;
+const bump=(p,c,w)=>p>=c&&p<c+w?Math.sin(Math.PI*(p-c)/w):0;
+function heartTick(now){
+  requestAnimationFrame(heartTick);
+  const h=document.getElementById('heart');if(!h||calm.matches||document.hidden){lastNow=now;return}
+  const live=isLive(),period=live?820:1450;beatT+=Math.min(100,now-(lastNow||now));lastNow=now; // own clock: no jump when the pace changes
+  const ph=(beatT%period)/period,kt=(now-kickAt)/450;
+  const sc=1+.13*bump(ph,0,.13)+.07*bump(ph,.24,.12)+(kt>=0&&kt<1?.16*Math.sin(Math.PI*kt):0); // lub-dub, plus a kick on new events
+  const w=h.parentNode,cx=+w.dataset.cx,cy=+w.dataset.cy,hs=+w.dataset.s,t=`translate(${cx},${cy}) scale(${(hs*sc).toFixed(2)})`;
+  h.setAttribute('transform',t);const g=document.getElementById('heartglow');if(g){g.setAttribute('transform',t);g.setAttribute('opacity',(.2+(sc-1)*2.4).toFixed(2))}
+  const n=Math.floor(beatT/period);if(n!==beatN){beatN=n;pump(live,cx,cy,hs)}
 }
-requestAnimationFrame(sparkTick);
+function pump(live,cx,cy,hs){
+  if(!cloudPos.length||document.getElementById('cloud-sec').hidden)return;
+  const sv=document.getElementById('sparks');if(!sv||sv.childElementCount>40)return;
+  const ns='http://www.w3.org/2000/svg',N=cloudPos.length,cnt=live?3:1;
+  if(live){const r=document.createElementNS(ns,'circle');r.setAttribute('cx',cx);r.setAttribute('cy',cy);r.setAttribute('fill','none');r.setAttribute('stroke','#f97316');r.setAttribute('stroke-width','2');r.setAttribute('opacity','0');
+    anim(r,[['r',hs*.5,hs*1.25],['opacity',.45,0]],1.2);sv.appendChild(r);go(r,1200)}
+  for(let j=0;j<cnt;j++){
+    const i=N-1-Math.floor(Math.pow(Math.random(),2.2)*Math.min(N,live?40:N)),[x,y,cat]=cloudPos[i];
+    const d=Math.hypot(x-cx,y-cy)||1,sx=cx+(x-cx)/d*hs*.5,sy=cy+(y-cy)/d*hs*.5,dur=+(.45+d/520).toFixed(2);
+    const c=document.createElementNS(ns,'circle');c.setAttribute('r',live?2.8:2.2);c.setAttribute('fill',`var(--${cat})`);c.setAttribute('cx',sx);c.setAttribute('cy',sy);
+    anim(c,[['cx',sx,x,1],['cy',sy,y,1]],dur);sv.appendChild(c);go(c,dur*1000);
+    const ln=cloud.querySelector(`line[data-i="${i}"]`);if(ln){anim(ln,[['stroke-opacity','.16;.75;.16']],dur);go(ln,dur*1000,true)}
+    setTimeout(()=>{const dot=cloud.querySelector(`circle.dot[data-i="${i}"]`);if(!dot)return;const r0=+dot.getAttribute('r');
+      anim(dot,[['r',`${r0};${(r0*1.9).toFixed(1)};${r0}`]],.4);go(dot,400,true)},dur*1000);
+  }
+}
+// small SMIL helpers: anim() adds <animate> children, go() starts them and cleans up afterwards
+function anim(el,list,dur){for(const [attr,a,b,ease] of list){const x=document.createElementNS('http://www.w3.org/2000/svg','animate');x.setAttribute('attributeName',attr);
+  if(b===undefined)x.setAttribute('values',a);else{x.setAttribute('from',a);x.setAttribute('to',b)}x.setAttribute('dur',dur+'s');x.setAttribute('begin','indefinite');x.setAttribute('fill','freeze');
+  if(ease){x.setAttribute('calcMode','spline');x.setAttribute('keyTimes','0;1');x.setAttribute('keySplines','.3 0 .6 1')}x.dataset.tmp=1;el.appendChild(x)}}
+function go(el,ms,keep){el.querySelectorAll('animate[data-tmp]').forEach(a=>{try{a.beginElement()}catch(e){}});setTimeout(()=>{if(keep)el.querySelectorAll('animate[data-tmp]').forEach(a=>a.remove());else el.remove()},ms+60)}
+requestAnimationFrame(heartTick);
 function tipAt(el,fig,html,x,y){el.innerHTML=html;el.style.opacity=1;const fw=fig.clientWidth,w=el.offsetWidth;el.style.left=Math.max(0,Math.min(fw-w,x+12))+'px';el.style.top=Math.max(0,y-40)+'px'}
 const onCloud=ev=>{const t=ev.target.closest('circle[data-i]');if(!t){ctip.style.opacity=0;return}const e=S.ev[+t.dataset.i],r=cloud.getBoundingClientRect();
   tipAt(ctip,cloud.parentNode,`<b>${esc(e.label)}</b><br>${C[e.cat][0]} · ${fmt(e.tok)} tokens · turn ${e.turn}`,ev.clientX-r.left,ev.clientY-r.top)};
@@ -366,7 +386,7 @@ const roC=new ResizeObserver(drawCloud);roC.observe(cloud);const roT=new ResizeO
 const setWin=w=>{OVR=w;[['wauto',0],['w200',2e5],['w1m',1e6]].forEach(([id,v])=>document.getElementById(id).setAttribute('aria-pressed',v===w));render();renderList();renderPins()};
 document.getElementById('wauto').onclick=()=>setWin(0);document.getElementById('w200').onclick=()=>setWin(2e5);document.getElementById('w1m').onclick=()=>setWin(1e6);
 let L=null,sel=null,selA='',pinned=false,lastR=0,rt=null,AG=[];
-const ago=ms=>{const s=Math.round((Date.now()-ms)/1000);return s<90?'live':s<3600?'idle '+Math.round(s/60)+'m':'idle '+Math.round(s/3600)+'h'};
+const ago=ms=>{const s=Math.round((Date.now()-ms)/1000);return s<90?'live':s<3570?'idle '+Math.round(s/60)+'m':'idle '+Math.round(s/3600)+'h'};
 const short=p=>{const a=String(p||'').split(/[\\/-]/).filter(Boolean);return a.slice(-2).join('/')||p};
 function spark(a,h=34){if(!a||a.length<2)return'';const m=Math.max(...a,1),w=100;return`<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${a.map((v,i)=>(i?'L':'M')+(i/(a.length-1)*w).toFixed(1)+','+(h-2-v/m*(h-4)).toFixed(1)).join('')}" fill="none" stroke="var(--reply)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`}
 const meter=(v,w)=>{const p=Math.min(100,v/w*100),c=p>80?'var(--read)':p>50?'var(--tool)':'var(--prompt)';return[p,`<span class="meter"><span style="width:${p}%;background:${c}"></span></span>`]};
@@ -404,18 +424,25 @@ function renderLanes(){const sec=document.getElementById('agents-sec');sec.hidde
 document.getElementById('lanes').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||(S&&S.remote))return;pick(sel,b.dataset.a===selA?'':b.dataset.a);document.getElementById('top').scrollIntoView({behavior:'smooth'})});
 
 // ---- overview cards
+// ---- time filter: which sessions show, and what the totals count
+const RANGES=[[3,'3 h','3 hours'],[12,'12 h','12 hours'],[24,'1 day','day'],[72,'3 days','3 days'],[168,'7 days','7 days'],[0,'All','30 days']];
+let RH=null;try{const v=localStorage.getItem('tm-range');if(v!==null)RH=+v}catch(e){}
+const rangeH=()=>RH===null?(L&&L.defaultHours)||24:RH;
+const rangeTxt=(i)=>{const h=rangeH(),r=RANGES.find(x=>x[0]===h);const all=L?Math.round(L.maxHours/24)+' days':'30 days';return r?(i===2&&!r[0]?all:r[i]):(h<48?h+' hours':Math.round(h/24)+' days')};
+function renderRange(){document.getElementById('range').innerHTML='<span class="small mute">Show</span>'+RANGES.map(([h,l])=>`<button data-h="${h}" aria-pressed="${h===rangeH()}">${l}</button>`).join('')}
+document.getElementById('range').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(!b)return;RH=+b.dataset.h;try{localStorage.setItem('tm-range',RH)}catch(x){}renderRange();list()});
 function renderList(){
-  if(!L)return;const ss=L.sessions,live=ss.filter(x=>Date.now()-x.last<90e3).length;
-  document.getElementById('livetitle').textContent=ss.length?(live?`${live} session${live===1?'':'s'} live right now`:'No session is working right now'):'No Claude Code sessions in the last '+L.hours+' hours';
+  if(!L)return;renderRange();const RL=rangeTxt(2),RS=rangeTxt(1);const ss=L.sessions,live=ss.filter(x=>Date.now()-x.last<90e3).length;
+  document.getElementById('livetitle').textContent=ss.length?(live?`${live} session${live===1?'':'s'} live right now`:'No session is working right now'):'No Claude Code sessions in the last '+RL;
   const idle=document.getElementById('idlenote');idle.hidden=!!live||!ss.length;
   if(!live&&ss.length){const n=ss[0],m=Math.round((Date.now()-n.last)/60000);idle.textContent=`Last activity ${m<60?m+' min':Math.round(m/60)+' h'} ago in ${short(n.cwd||n.project)}${srcOf(n)?' ('+srcOf(n)+')':''}. The map moves as soon as a Claude Code session on this computer${L.hub?' or a connected one':''} does something. This chat in the Claude app is not a Claude Code session on this computer, so it doesn't appear here.`}
   const ctxAll=ss.filter(x=>Date.now()-x.last<90e3).reduce((a,x)=>a+x.ctx,0);
-  document.getElementById('livekpis').innerHTML=[[fmt(L.today.proc),'processed today, all sessions'],[fmt(L.today.out),'output tokens today'],[fmt(ctxAll),'in context across live sessions'],[ss.length,'sessions in the last '+L.hours+'h']].map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
+  document.getElementById('livekpis').innerHTML=[[fmt((L.window||L.today).proc),'processed in the last '+RL],[fmt((L.window||L.today).out),'output tokens in the last '+RL],[fmt(ctxAll),'in context across live sessions'],[ss.length,'sessions in the last '+RL]].map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
   document.getElementById('cards').innerHTML=ss.map(x=>{const w=winOf(x),[p,m]=meter(x.ctx,w),st=ago(x.last),pn=PIN.has(x.id),run=x.agentsRunning||0;
     return`<div class="card" aria-current="${x.id===sel}"><button class="open" data-id="${esc(x.id)}"><span class="row"><span>${srcOf(x)?`<b class="chip ${x.remote?'remote':''}">${esc(srcOf(x))}</b>${x.remote?'':' · '}`:''}${x.remote?'':esc(short(x.cwd||x.project))}${x.branch?' · '+esc(x.branch):''}</span><span class="st ${st==='live'?'on':''}">${st}</span></span>
     <span class="t">${esc(x.title||'Untitled session')}</span><span class="row"><b class="big num" style="color:var(--ink)">${fmt(x.ctx)}</b><span>${Math.round(p)}% of ${fmt(w)}</span></span>
     ${m}${spark(x.spark)}
-    <span class="row"><span>${x.calls} calls${x.subagents?' · '+(run?run+' running / ':'')+x.subagents+' subagent'+(x.subagents>1?'s':''):''}${x.compacts?' · compacted '+x.compacts+'×':''}</span><span class="num">${fmt(x.today.proc)} today</span></span></button>
+    <span class="row"><span>${x.calls} calls${x.subagents?' · '+(run?run+' running / ':'')+x.subagents+' subagent'+(x.subagents>1?'s':''):''}${x.compacts?' · compacted '+x.compacts+'×':''}</span><span class="num">${fmt((x.win||x.today).proc)} · ${RS==='All'?RL:RS}</span></span></button>
     <button class="pin" data-pin="${esc(x.id)}" aria-pressed="${pn}" aria-label="${pn?'Unpin':'Pin'} this session">${pn?'Pinned':'Pin'}</button></div>`}).join('');
 }
 document.getElementById('cards').addEventListener('click',e=>{const pb=e.target.closest('.pin');if(pb){togglePin(pb.dataset.pin);return}
@@ -429,7 +456,7 @@ async function refreshPin(id){const P=PIN.get(id);if(!P)return;pullFeed(P.f,()=>
   try{const r=await fetch('/api/session/'+encodeURIComponent(id)+'/agents');if(r.ok){P.ag=(await r.json()).agents||[];renderPins()}}catch(e){}}
 function renderPins(){const sec=document.getElementById('pins-sec');sec.hidden=!PIN.size;if(!PIN.size||!L)return;
   document.getElementById('pins').innerHTML=[...PIN.entries()].map(([id,P])=>{const x=L.sessions.find(s=>s.id===id);
-    if(!x)return`<div class="pane"><header><b>Session ended</b><button class="x" data-unpin="${esc(id)}">Unpin</button></header><span class="mute small">Not in the last ${L.hours}h any more.</span></div>`;
+    if(!x)return`<div class="pane"><header><b>Session ended</b><button class="x" data-unpin="${esc(id)}">Unpin</button></header><span class="mute small">Not active in the last ${rangeTxt(2)}.</span></div>`;
     const w=winOf(x),[p,m]=meter(x.ctx,w),st=ago(x.last);let eats='';
     if(P.f.S){const sh=shares(P.f.S),mx=sh[0][1];eats=sh.slice(0,3).map(([k,v])=>`<div class="bar"><span><i class="dot" style="background:var(--${k})"></i>${C[k][1]}</span><span class="tr"><span class="fl" style="display:block;width:${v/mx*100}%;background:var(--${k})"></span></span><span class="num">${fmt(v)}</span></div>`).join('')}
     const tl=P.f.S?P.f.S.tl.map(t=>t.ctx):x.spark;
@@ -441,7 +468,7 @@ function renderPins(){const sec=document.getElementById('pins-sec');sec.hidden=!
 document.getElementById('pins').addEventListener('click',e=>{const u=e.target.closest('[data-unpin]');if(u){togglePin(u.dataset.unpin);return}
   const o=e.target.closest('[data-open]');if(o){pinned=true;pick(o.dataset.open,'');document.getElementById('top').scrollIntoView({behavior:'smooth'})}});
 
-async function list(){try{const r=await fetch('/api/sessions');L=await r.json();online(true);
+async function list(){try{const h=rangeH();const r=await fetch('/api/sessions?hours='+(h||99999));L=await r.json();online(true);
   if(pinIds){for(const id of pinIds)if(L.sessions.some(s=>s.id===id)&&!PIN.has(id)&&PIN.size<4){PIN.set(id,{f:feed(id,''),ag:[]});refreshPin(id)}pinIds=null}
   if(!pinned||!L.sessions.some(s=>s.id===sel)){const [h,ha]=location.hash.slice(1).split('/'),hs=L.sessions.find(s=>s.id===h);if(hs&&!sel){pinned=true;pick(h,ha||'')}else if(L.sessions[0]&&(!pinned||!L.sessions.some(s=>s.id===sel)))pick(L.sessions[0].id,'')}
   renderList();renderPins();if(S&&S.remote&&!F)renderRemote()}catch(e){online(false)}}
