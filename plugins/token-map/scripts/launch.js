@@ -9,7 +9,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), http = req
 const { spawn, exec } = require('child_process');
 
 const PORT = +process.env.TOKEN_MAP_PORT || 4321;
-const URL = `http://localhost:${PORT}`;
+const URL = `http://127.0.0.1:${PORT}`; // not "localhost": on Windows that often means IPv6 [::1] first
 const DIR = path.join(os.homedir(), '.claude', 'token-map');
 const PID = path.join(DIR, `watcher-${PORT}.pid`), LOG = path.join(DIR, 'watcher.log');
 const args = process.argv.slice(2).join(' ').trim().toLowerCase();
