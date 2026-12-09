@@ -61,11 +61,13 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 .lane-c .acts span:last-child{color:var(--ink)}
 .badge{font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--bg)}.badge.running{color:var(--prompt)}
 .lane-c button{min-height:36px;height:36px;padding:0 12px;font-size:13px;align-self:start}
+.chip{font-weight:600;color:var(--ink)}.chip.remote{color:var(--reply)}
 .crumb{all:unset;cursor:pointer;color:var(--reply);font-weight:600;text-decoration:underline}
 </style>
 <section class="band live" id="live">
   <span class="conn" id="conn"><i></i><span id="connmsg">Connecting to the watcher…</span></span>
   <h1 id="livetitle" style="margin-top:10px">Live sessions</h1>
+  <p class="mute" id="idlenote" style="margin:8px 0 0" hidden></p>
   <div class="kpis" id="livekpis" style="margin-top:16px"></div>
   <div class="banner" id="banner" hidden></div>
   <div class="cards" id="cards"></div>
@@ -294,7 +296,19 @@ function ways(S,sh){
   document.getElementById('ways').innerHTML=out.length?out.map(([t,p,s])=>`<div class="way"><span class="save num">−${fmt(s)}</span><h3>${esc(t)}</h3><p>${esc(p)}</p></div>`).join(''):'<p>Nothing big to fix: this session is lean.</p>';
 }
 
-function render(){if(!S)return;WIN=S.sample?(OVR||2e5):winOf({peak:Math.max(S.total,...S.tl.map(p=>p.ctx)),model:S.model});
+const SRC={cli:'Terminal','claude-vscode':'VS Code','claude-desktop':'Desktop app','claude-desktop-3p':'Desktop app','sdk-cli':'SDK','sdk-ts':'SDK','sdk-py':'SDK',remote:'Remote','remote_desktop':'Remote','remote_mobile':'Mobile','remote_cowork':'Cowork (cloud)',cowork:'Cowork'};
+const srcOf=x=>x.remote?(x.source==='cloud'?'Cloud':'Remote')+(x.host?' · '+x.host:''):x.source==='cowork'?'Cowork':x.source==='extra'?'Other folder':(SRC[x.entry]||'');
+const DET=['cloud-sec','base-sec','save-sec'];
+// Hub sessions arrive as numbers only (from Claude Code telemetry), so they get a smaller view.
+function renderRemote(){const x=L&&L.sessions.find(s=>s.id===sel);if(!x)return;S={remote:true,tl:(x.spark||[]).map(c=>({ctx:c})),compacts:[],total:x.ctx,model:x.model,ev:[],base:{},lines:0,skills:[]};
+  DET.forEach(id=>document.getElementById(id).hidden=true);WIN=winOf(x);
+  document.getElementById('wnote').textContent=OVR?'':'('+fmt(WIN)+' picked for this session)';
+  document.getElementById('finding').textContent=`${fmt(x.ctx)} tokens in context`+(x.host?` on ${x.host}`:'');
+  document.getElementById('srcline').innerHTML='<i>'+esc(srcOf(x)||'Remote')+'</i> numbers sent by Claude Code’s telemetry; prompts, files and replies are not sent, so there is no breakdown by kind';
+  document.getElementById('strip').innerHTML='';
+  document.getElementById('kpis').innerHTML=[[fmt(x.ctx),'tokens in context now'],[Math.round(x.ctx/WIN*100)+'%','of the '+fmt(WIN)+' window'],[fmt(x.today.proc),'processed today'],[x.calls,'model calls']].map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
+  drawTl()}
+function render(){if(!S)return;if(S.remote){renderRemote();return}DET.forEach(id=>document.getElementById(id).hidden=false);WIN=S.sample?(OVR||2e5):winOf({peak:Math.max(S.total,...S.tl.map(p=>p.ctx)),model:S.model});
   document.getElementById('wnote').textContent=OVR?'':'('+fmt(WIN)+' picked for this '+(S.agent?'subagent':'session')+')';const sh=shares(S);head(S,sh);bars(S,sh);baseline(S);ways(S,sh);drawCloud();drawTl()}
 const roC=new ResizeObserver(drawCloud);roC.observe(cloud);const roT=new ResizeObserver(drawTl);roT.observe(tl);
 const setWin=w=>{OVR=w;[['wauto',0],['w200',2e5],['w1m',1e6]].forEach(([id,v])=>document.getElementById(id).setAttribute('aria-pressed',v===w));render();renderList();renderPins()};
@@ -317,8 +331,10 @@ async function pullFeed(f,done){
 
 // ---- the big detail view
 let F=null;
-function pick(id,aid){aid=aid||'';if(id===sel&&aid===selA&&F)return;const sw=id!==sel;sel=id;selA=aid;F=feed(id,aid);
-  try{history.replaceState(null,'','#'+id+(aid?'/'+aid:''))}catch(e){}if(sw)AG=[];renderList();pullFeed(F,showFeed);agents()}
+function pick(id,aid){aid=aid||'';if(id===sel&&aid===selA&&(F||(S&&S.remote)))return;const sw=id!==sel;sel=id;selA=aid;
+  try{history.replaceState(null,'','#'+id+(aid?'/'+aid:''))}catch(e){}if(sw)AG=[];renderList();
+  const x=L&&L.sessions.find(s=>s.id===id);if(x&&x.remote){F=null;selA='';renderRemote();agents();return}
+  F=feed(id,aid);pullFeed(F,showFeed);agents()}
 function showFeed(f){if(f!==F)return;S=f.S;const x=L&&L.sessions.find(s=>s.id===sel),a=AG.find(g=>g.id===selA);
   S.parentName=x?(x.title||short(x.cwd)):'Session';S.agent=!!selA;S.model=selA?(a&&a.model):(x&&x.model);
   S.name=selA?(a?(a.desc||a.type||'Subagent'):'Subagent'):S.parentName;draw()}
@@ -327,22 +343,24 @@ async function agents(){if(!sel)return;const id=sel;try{const r=await fetch('/ap
 function lane(g){const w=winOf(g),[p,m]=meter(g.ctx,w),st=g.state==='running'?'running':g.state==='done'?'done':ago(g.last);
   return`<div class="lane-c ${g.state}" style="margin-left:${Math.min(4,g.depth-1)*22}px"><span><b>${esc(g.desc||'Subagent')}</b> <span class="mute small">${esc(g.type||'')}${g.model?' · '+esc(g.model):''}</span></span>
   <span><span class="badge ${g.state}">${st}</span></span><span class="small mute" style="font-variant-numeric:tabular-nums">${fmt(g.ctx)} in context (${Math.round(p)}% of ${fmt(w)}) · ${g.calls} calls · ${fmt(g.proc)} processed</span>
-  <button data-a="${esc(g.id)}" aria-pressed="${g.id===selA}">${g.id===selA?'Showing':'Open'}</button>${m}
+  ${S&&S.remote?'<span></span>':`<button data-a="${esc(g.id)}" aria-pressed="${g.id===selA}">${g.id===selA?'Showing':'Open'}</button>`}${m}
   ${g.activity&&g.activity.length?'<span class="acts">'+g.activity.slice(-4).map(t=>'<span>'+esc(t)+'</span>').join('')+'</span>':''}</div>`}
 function renderLanes(){const sec=document.getElementById('agents-sec');sec.hidden=!AG.length;if(!AG.length)return;
   const run=AG.filter(g=>g.state==='running').length;
   document.getElementById('agtitle').textContent=`Subagents: ${run?run+' running, ':''}${AG.length} in this session`;
   document.getElementById('lanes').innerHTML=(selA?`<div><button class="crumb" data-a="">← Back to the main session</button></div>`:'')+AG.map(lane).join('')}
-document.getElementById('lanes').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;pick(sel,b.dataset.a===selA?'':b.dataset.a);document.getElementById('top').scrollIntoView({behavior:'smooth'})});
+document.getElementById('lanes').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||(S&&S.remote))return;pick(sel,b.dataset.a===selA?'':b.dataset.a);document.getElementById('top').scrollIntoView({behavior:'smooth'})});
 
 // ---- overview cards
 function renderList(){
   if(!L)return;const ss=L.sessions,live=ss.filter(x=>Date.now()-x.last<90e3).length;
-  document.getElementById('livetitle').textContent=ss.length?`${live} session${live===1?'':'s'} live right now`:'No Claude Code sessions in the last '+L.hours+' hours';
+  document.getElementById('livetitle').textContent=ss.length?(live?`${live} session${live===1?'':'s'} live right now`:'No session is working right now'):'No Claude Code sessions in the last '+L.hours+' hours';
+  const idle=document.getElementById('idlenote');idle.hidden=!!live||!ss.length;
+  if(!live&&ss.length){const n=ss[0],m=Math.round((Date.now()-n.last)/60000);idle.textContent=`Last activity ${m<60?m+' min':Math.round(m/60)+' h'} ago in ${short(n.cwd||n.project)}${srcOf(n)?' ('+srcOf(n)+')':''}. The map moves as soon as a Claude Code session on this computer${L.hub?' or a connected one':''} does something. This chat in the Claude app is not a Claude Code session on this computer, so it doesn't appear here.`}
   const ctxAll=ss.filter(x=>Date.now()-x.last<90e3).reduce((a,x)=>a+x.ctx,0);
   document.getElementById('livekpis').innerHTML=[[fmt(L.today.proc),'processed today, all sessions'],[fmt(L.today.out),'output tokens today'],[fmt(ctxAll),'in context across live sessions'],[ss.length,'sessions in the last '+L.hours+'h']].map(([a,l])=>`<div class="kpi"><b class="num">${a}</b><span class="mute small">${l}</span></div>`).join('');
   document.getElementById('cards').innerHTML=ss.map(x=>{const w=winOf(x),[p,m]=meter(x.ctx,w),st=ago(x.last),pn=PIN.has(x.id),run=x.agentsRunning||0;
-    return`<div class="card" aria-current="${x.id===sel}"><button class="open" data-id="${esc(x.id)}"><span class="row"><span>${esc(short(x.cwd||x.project))}${x.branch?' · '+esc(x.branch):''}</span><span class="st ${st==='live'?'on':''}">${st}</span></span>
+    return`<div class="card" aria-current="${x.id===sel}"><button class="open" data-id="${esc(x.id)}"><span class="row"><span>${srcOf(x)?`<b class="chip ${x.remote?'remote':''}">${esc(srcOf(x))}</b>${x.remote?'':' · '}`:''}${x.remote?'':esc(short(x.cwd||x.project))}${x.branch?' · '+esc(x.branch):''}</span><span class="st ${st==='live'?'on':''}">${st}</span></span>
     <span class="t">${esc(x.title||'Untitled session')}</span><span class="row"><b class="big num" style="color:var(--ink)">${fmt(x.ctx)}</b><span>${Math.round(p)}% of ${fmt(w)}</span></span>
     ${m}${spark(x.spark)}
     <span class="row"><span>${x.calls} calls${x.subagents?' · '+(run?run+' running / ':'')+x.subagents+' subagent'+(x.subagents>1?'s':''):''}${x.compacts?' · compacted '+x.compacts+'×':''}</span><span class="num">${fmt(x.today.proc)} today</span></span></button>
@@ -363,7 +381,7 @@ function renderPins(){const sec=document.getElementById('pins-sec');sec.hidden=!
     const w=winOf(x),[p,m]=meter(x.ctx,w),st=ago(x.last);let eats='';
     if(P.f.S){const sh=shares(P.f.S),mx=sh[0][1];eats=sh.slice(0,3).map(([k,v])=>`<div class="bar"><span><i class="dot" style="background:var(--${k})"></i>${C[k][1]}</span><span class="tr"><span class="fl" style="display:block;width:${v/mx*100}%;background:var(--${k})"></span></span><span class="num">${fmt(v)}</span></div>`).join('')}
     const tl=P.f.S?P.f.S.tl.map(t=>t.ctx):x.spark;
-    return`<div class="pane"><header><span><span class="small mute">${esc(short(x.cwd||x.project))} · <span class="st ${st==='live'?'on':''}">${st}</span></span><br><b>${esc(x.title||'Untitled session')}</b></span><button class="x" data-unpin="${esc(id)}" aria-label="Unpin">Unpin</button></header>
+    return`<div class="pane"><header><span><span class="small mute">${esc(x.remote?srcOf(x):(srcOf(x)?srcOf(x)+' · ':'')+short(x.cwd||x.project))} · <span class="st ${st==='live'?'on':''}">${st}</span></span><br><b>${esc(x.title||'Untitled session')}</b></span><button class="x" data-unpin="${esc(id)}" aria-label="Unpin">Unpin</button></header>
     <span class="row" style="display:flex;justify-content:space-between;font-size:13px"><b class="num" style="font-size:24px">${fmt(x.ctx)}</b><span class="mute">${Math.round(p)}% of ${fmt(w)} · ${x.calls} calls</span></span>${m}${spark(tl.slice(-120),46)}
     ${eats?'<div class="bars">'+eats+'</div>':''}
     ${P.ag.length?P.ag.slice(-5).map(g=>`<div class="lane"><span>${'· '.repeat(Math.max(0,g.depth-1))}${esc(g.desc||g.type||'Subagent')}</span><span class="num">${fmt(g.ctx)} <span class="badge ${g.state}">${g.state==='running'?'running':g.state==='done'?'done':ago(g.last)}</span></span></div>`).join(''):''}
@@ -374,9 +392,9 @@ document.getElementById('pins').addEventListener('click',e=>{const u=e.target.cl
 async function list(){try{const r=await fetch('/api/sessions');L=await r.json();online(true);
   if(pinIds){for(const id of pinIds)if(L.sessions.some(s=>s.id===id)&&!PIN.has(id)&&PIN.size<4){PIN.set(id,{f:feed(id,''),ag:[]});refreshPin(id)}pinIds=null}
   if(!pinned||!L.sessions.some(s=>s.id===sel)){const [h,ha]=location.hash.slice(1).split('/'),hs=L.sessions.find(s=>s.id===h);if(hs&&!sel){pinned=true;pick(h,ha||'')}else if(L.sessions[0]&&(!pinned||!L.sessions.some(s=>s.id===sel)))pick(L.sessions[0].id,'')}
-  renderList();renderPins()}catch(e){online(false)}}
+  renderList();renderPins();if(S&&S.remote&&!F)renderRemote()}catch(e){online(false)}}
 function online(on){const c=document.getElementById('conn'),b=document.getElementById('banner');c.classList.toggle('on',on);
-  document.getElementById('connmsg').textContent=on?'Live · watching '+(L?L.base:''):'Not connected';
+  document.getElementById('connmsg').textContent=on?'Live · watching '+(L?L.base+(L.roots>1?' + '+(L.roots-1)+' more folder'+(L.roots>2?'s':''):'')+(L.hub?' · hub on':''):''):'Not connected';
   b.hidden=on;if(!on){b.innerHTML='The token map isn’t running. In Claude Code, type <code>/token-map</code> to start it, then reload this page. The map below shows sample numbers until then.';if(!S){S=sample();render()}}}
 let es=null;function connect(){if(location.protocol==='file:'){online(false);return}
   es=new EventSource('/events');es.onopen=()=>list();es.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(x){return}list();const ch=d.changed||[];
