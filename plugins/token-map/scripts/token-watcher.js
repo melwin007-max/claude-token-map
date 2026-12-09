@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Live token watcher for Claude Code sessions.
-// Watches ~/.claude/projects for session files and serves a live map at http://localhost:4321
+// Watches ~/.claude/projects for session files and serves a live map at http://127.0.0.1:4321
 // Run:  node token-watcher.js        Options (env): PORT=4321  HOURS=24  CLAUDE_CONFIG_DIR=~/.claude
 // No dependencies. Listens on 127.0.0.1 only; nothing leaves your machine.
 'use strict';
@@ -226,7 +226,7 @@ function send(res, code, type, body, extra = {}) {
 }
 
 const server = http.createServer((req, res) => {
-  const host = (req.headers.host || '').split(':')[0];
+  const host = (req.headers.host || '').replace(/:\d+$/, '');
   if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return send(res, 403, 'text/plain', 'Local access only');
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/') {
@@ -261,9 +261,11 @@ const server = http.createServer((req, res) => {
 if (!fs.existsSync(BASE)) console.warn(`Note: ${BASE} does not exist yet. Start a Claude Code session, or set CLAUDE_CONFIG_DIR.`);
 scan(); setInterval(scan, SCAN_MS);
 setInterval(() => { for (const r of clients) r.write(': ping\n\n'); }, 15000);
+// also answer on IPv6 loopback, so http://localhost works where it means [::1]
+const server6 = http.createServer(server.listeners('request')[0]); server6.on('error', () => { }); server6.listen(PORT, '::1');
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use; another watcher is probably running.` : e.message); process.exit(0); });
 server.listen(PORT, '127.0.0.1', () => {
   try { const d = path.join(os.homedir(), '.claude', 'token-map'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `watcher-${PORT}.pid`), String(process.pid)); } catch { }
   console.log(`Token watcher: watching ${BASE} (sessions from the last ${HOURS}h)`);
-  console.log(`Open http://localhost:${PORT}   ·   Ctrl+C to stop`);
+  console.log(`Open http://127.0.0.1:${PORT}   ·   Ctrl+C to stop`);
 });
