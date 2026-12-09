@@ -58,6 +58,7 @@ async function stop() {
 (async () => {
   try {
     if (args.startsWith('stop')) return stop();
+    if (/^(hub|connect|disconnect)\b/.test(args)) return console.log('Hub mode needs the token map program, which could not be downloaded on this computer; the Node.js version only shows sessions on this computer.');
     let up = await ping();
     if (args.startsWith('status')) return console.log(up ? `Token map is running at ${URL}` : 'Token map is not running.');
     if (!up) {
