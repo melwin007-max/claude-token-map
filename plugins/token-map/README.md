@@ -19,7 +19,7 @@ Run it from Claude Code in a terminal or VS Code on your computer — not from t
 
 | Command | What it does |
 |---|---|
-| `/token-map` | Opens the dashboard at http://localhost:4321 |
+| `/token-map` | Opens the dashboard at http://127.0.0.1:4321 (http://localhost:4321 works too) |
 | `/token-map status` | Tells you whether it's running |
 | `/token-map stop` | Stops it (it starts again with your next session) |
 | `/token-map hub on` | Collect usage from your other computers here (prints the `connect` line for them) |
