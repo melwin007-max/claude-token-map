@@ -2,7 +2,7 @@
 
 **See where your Claude Code tokens go — live, on your own computer.**
 
-A live dashboard of every Claude Code session on your machine: how full each context window is, what is filling it, each subagent in its own lane, up to 4 pinned sessions side by side, tokens over time, the startup block, skills used, and ranked ways to save. Runs locally on `127.0.0.1`; sends nothing anywhere.
+A live dashboard of every Claude Code session on your machine: how full each context window is, what is filling it, each subagent in its own lane, up to 4 pinned sessions side by side, tokens over time, the startup block, skills used, and ranked ways to save. Runs locally on `127.0.0.1`; sends nothing anywhere unless you connect it to your own hub. Also shows the desktop app's Cowork sessions, and other computers' sessions through hub mode.
 
 ## Install
 
@@ -22,6 +22,8 @@ Run it from Claude Code in a terminal or VS Code on your computer — not from t
 | `/token-map` | Opens the dashboard at http://localhost:4321 |
 | `/token-map status` | Tells you whether it's running |
 | `/token-map stop` | Stops it (it starts again with your next session) |
+| `/token-map hub on` | Collect usage from your other computers here (prints the `connect` line for them) |
+| `/token-map connect <address> <secret>` / `disconnect` | Send this computer's usage to a hub, or stop |
 
 Settings: `TOKEN_MAP_PORT` (default 4321), `HOURS` (default 24), `CLAUDE_CONFIG_DIR` (default `~/.claude`).
 Log: `~/.claude/token-map/watcher.log`
