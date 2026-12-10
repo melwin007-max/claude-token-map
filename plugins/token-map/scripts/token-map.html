@@ -55,6 +55,17 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 .pane .lane{font-size:13px;display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--rule);padding-top:5px}
 .pane svg{width:100%;height:46px;display:block}
 .lanes{display:grid;gap:10px;margin-top:14px}
+/* subagents as a compact table: 11 rows visible, the rest scroll inside it */
+.agwrap{margin-top:14px;max-height:calc(37px * 11 + 38px);overflow:auto;border:1px solid var(--rule);border-radius:10px}
+.agt{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.agt th{position:sticky;top:0;background:var(--bg);text-align:left;font-weight:600;color:var(--mute);padding:9px 10px;border-bottom:1px solid var(--rule);white-space:nowrap;cursor:pointer;user-select:none}
+.agt th[aria-sort]{color:var(--ink)}.agt th.n,.agt td.n{text-align:right}
+.agt td{padding:0 10px;height:37px;border-bottom:1px solid var(--rule);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0}
+.agt tr[data-row]{cursor:pointer}.agt tr[data-row]:hover td{background:var(--card)}.agt tr.on td{background:var(--card);box-shadow:inset 0 0 0 0 var(--ink)}.agt tr.on td:first-child{box-shadow:inset 3px 0 0 var(--ink)}
+.agt tr[data-row]:focus-visible{outline:3px solid var(--reply);outline-offset:-3px}
+.agt .task{width:34%}.agt .ty{width:13%}.agt .stc{width:9%}.agt .cx{width:17%}.agt .la{width:15%;color:var(--mute)}
+.mbar{display:inline-block;width:46px;height:6px;border-radius:3px;background:var(--card);vertical-align:middle;margin-right:6px;overflow:hidden}.mbar i{display:block;height:100%}
+@media(max-width:640px){.agt .ty,.agt .la,.agt .ca{display:none}.agt .task{width:42%}.agt .stc{width:20%}.agt .cx{width:20%}.agt .cx .mbar,.agt .cx .mute{display:none}.agt td,.agt th{padding:0 6px}.agt th{padding:9px 6px}}
 .lane-c{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;padding:12px 14px;border-radius:10px;background:var(--card);border-left:4px solid var(--sub)}
 .lane-c.done{border-left-color:var(--mcp)}.lane-c .meter{grid-column:1/-1;background:var(--bg)}
 .lane-c .acts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;font-size:12px}.lane-c .acts span{background:var(--bg);padding:2px 8px;border-radius:99px;color:var(--mute);overflow-wrap:anywhere}
@@ -89,6 +100,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-vis
 
 <section class="band" id="agents-sec" hidden>
   <h2 id="agtitle">Subagents</h2><p class="mute small" id="agnote" style="margin:0">Each subagent works in its own context window. Its tokens count toward the session, but only its final answer comes back to the main context.</p>
+  <div class="agwrap" id="agwrap"><table class="agt"><thead><tr><th class="task" data-sort="start">Task</th><th class="ty" data-sort="type">Type</th><th class="stc" data-sort="state">State</th><th class="cx" data-sort="ctx">Context</th><th class="n" data-sort="proc">Tokens</th><th class="n ca" data-sort="calls">Calls</th><th class="la">Last action</th></tr></thead><tbody id="agbody"></tbody></table></div>
   <div class="lanes" id="lanes"></div>
 </section>
 
@@ -404,7 +416,7 @@ async function pullFeed(f,done){
 // ---- the big detail view
 let F=null;
 function pick(id,aid){aid=aid||'';if(id===sel&&aid===selA&&(F||(S&&S.remote)))return;const sw=id!==sel;sel=id;selA=aid;
-  try{history.replaceState(null,'','#'+id+(aid?'/'+aid:''))}catch(e){}if(sw)AG=[];renderList();
+  try{history.replaceState(null,'','#'+id+(aid?'/'+aid:''))}catch(e){}if(sw){AG=[];agOpen=''}renderList();
   const x=L&&L.sessions.find(s=>s.id===id);if(x&&x.remote){F=null;selA='';renderRemote();agents();return}
   F=feed(id,aid);pullFeed(F,showFeed);agents()}
 function showFeed(f){if(f!==F)return;S=f.S;const x=L&&L.sessions.find(s=>s.id===sel),a=AG.find(g=>g.id===selA);
@@ -417,10 +429,25 @@ function lane(g){const w=winOf(g),[p,m]=meter(g.ctx,w),st=g.state==='running'?'r
   <span><span class="badge ${g.state}">${st}</span></span><span class="small mute" style="font-variant-numeric:tabular-nums">${fmt(g.ctx)} in context (${Math.round(p)}% of ${fmt(w)}) · ${g.calls} calls · ${fmt(g.proc)} processed</span>
   ${S&&S.remote?'<span></span>':`<button data-a="${esc(g.id)}" aria-pressed="${g.id===selA}">${g.id===selA?'Showing':'Open'}</button>`}${m}
   ${g.activity&&g.activity.length?'<span class="acts">'+g.activity.slice(-4).map(t=>'<span>'+esc(t)+'</span>').join('')+'</span>':''}</div>`}
+// one short table row per subagent; clicking a row opens its details card (the old lane) under the table
+let agOpen='',agSort='start';try{agSort=localStorage.getItem('tm-agsort')||'start'}catch(e){}
 function renderLanes(){const sec=document.getElementById('agents-sec');sec.hidden=!AG.length;if(!AG.length)return;
-  const run=AG.filter(g=>g.state==='running').length;
-  document.getElementById('agtitle').textContent=`Subagents: ${run?run+' running, ':''}${AG.length} in this session`;
-  document.getElementById('lanes').innerHTML=(selA?`<div><button class="crumb" data-a="">← Back to the main session</button></div>`:'')+AG.map(lane).join('')}
+  const run=AG.filter(g=>g.state==='running').length,tot=AG.reduce((a,g)=>a+g.proc,0);
+  document.getElementById('agtitle').textContent=`Subagents: ${run?run+' running, ':''}${AG.length} in this session · ${fmt(tot)} processed`;
+  const rank={running:0,idle:1,done:2},list=AG.slice();
+  if(agSort==='state')list.sort((a,b)=>rank[a.state]-rank[b.state]);else if(agSort==='type')list.sort((a,b)=>(a.type||'').localeCompare(b.type||''));
+  else if(agSort!=='start')list.sort((a,b)=>b[agSort]-a[agSort]);
+  document.querySelectorAll('.agt th[data-sort]').forEach(th=>th.toggleAttribute('aria-sort',th.dataset.sort===agSort));
+  document.getElementById('agbody').innerHTML=list.map(g=>{const w=winOf(g),p=Math.min(100,g.ctx/w*100),c=p>80?'var(--read)':p>50?'var(--tool)':'var(--prompt)',st=g.state==='running'?'running':g.state==='done'?'done':ago(g.last),ind=agSort==='start'?Math.min(4,g.depth-1):0;
+    return`<tr data-row="${esc(g.id)}" tabindex="0" class="${g.id===agOpen||g.id===selA?'on':''}" title="${esc(g.desc||'Subagent')}"><td class="task"><span style="padding-left:${ind*14}px">${ind?'↳ ':''}${esc(g.desc||'Subagent')}</span></td><td class="ty">${esc(g.type||'')}</td>
+    <td class="stc"><span class="badge ${g.state}">${st}</span></td><td class="cx"><span class="mbar"><i style="width:${p}%;background:${c}"></i></span>${fmt(g.ctx)} <span class="mute">${Math.round(p)}%</span></td>
+    <td class="n">${fmt(g.proc)}</td><td class="n ca">${g.calls}</td><td class="la">${esc((g.activity||[]).slice(-1)[0]||'')}</td></tr>`}).join('');
+  const g=AG.find(x=>x.id===agOpen);
+  document.getElementById('lanes').innerHTML=(selA?`<div><button class="crumb" data-a="">← Back to the main session</button></div>`:'')+(g?lane(g):'')}
+const toggleRow=id=>{agOpen=agOpen===id?'':id;renderLanes()};
+document.getElementById('agbody').addEventListener('click',e=>{const r=e.target.closest('tr[data-row]');if(r)toggleRow(r.dataset.row)});
+document.getElementById('agbody').addEventListener('keydown',e=>{const r=e.target.closest('tr[data-row]');if(r&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggleRow(r.dataset.row)}});
+document.querySelector('.agt thead').addEventListener('click',e=>{const th=e.target.closest('th[data-sort]');if(!th)return;agSort=th.dataset.sort;try{localStorage.setItem('tm-agsort',agSort)}catch(x){}renderLanes()});
 document.getElementById('lanes').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||(S&&S.remote))return;pick(sel,b.dataset.a===selA?'':b.dataset.a);document.getElementById('top').scrollIntoView({behavior:'smooth'})});
 
 // ---- overview cards
