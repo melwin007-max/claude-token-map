@@ -16,7 +16,7 @@ Everything stays local: the dashboard listens on `127.0.0.1` only and sends noth
 - **Pinned sessions** — pin up to 4 sessions to watch them side by side, each updating live with its context, trend, top context eaters and subagents
 
 **Deep dive into one session**
-- **Subagents** — one lane per subagent: what it was asked to do, its own context and tokens, its latest actions (files read, commands run), and whether it is running or done. Nested subagents sit under the one that started them. Open any lane to see that subagent's full breakdown
+- **Subagents** — a compact table, one short row per subagent (11 rows visible, the rest scroll inside it): its task, type, running or done, its own context and tokens, calls and latest action. Nested subagents sit under the one that started them. Click a column to sort; click a row for its details card, and open any subagent's full breakdown from there
 - **Session cloud** — every event in the session, sized by tokens, around a pulsing orange core. The core beats like a heart: calmly when the session is idle and faster while it works, with an extra beat on new events, and each beat sends pulses out along the lines. New events fly out from the centre. Nothing moves if your system is set to reduce motion
 - **What eats context** — file reads, tool output, replies and more, side by side
 - **Tokens over time** — how the context grew, call by call
@@ -145,7 +145,7 @@ Then delete the `~/.claude/token-map` folder to remove the downloaded program an
 2. Push to `main`.
 3. The **Release** workflow builds the program for macOS, Linux and Windows (x64 and ARM64) and publishes release `v<version>` with `checksums.txt`. It skips versions that are already released, and stops with a clear error if the two version numbers differ or if `REPO` in `launch.sh` doesn't match this repository.
 
-To build locally (needs Go 1.21+): `sh build.sh 0.4.0` → files appear in `dist/`.
+To build locally (needs Go 1.21+): `sh build.sh 0.4.1` → files appear in `dist/`.
 
 ### Repository layout
 
